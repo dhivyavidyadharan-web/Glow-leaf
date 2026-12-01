@@ -6,7 +6,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import * as schema from "@/lib/db/schema";
 import type { Db } from "@/lib/db";
 import { heuristicClassifier } from "@/lib/classify";
-import { cleanAck } from "@/lib/classify/verify";
+import { cleanAck, verifyLabel } from "@/lib/classify/verify";
 import { extractDeliverables } from "@/lib/classify/heuristic";
 import { DEFAULT_TIMERS } from "@/lib/machine/types";
 import { FakeMailProvider } from "@/lib/mail/fake";
@@ -241,5 +241,32 @@ describe("the safe personal line and deliverable reading", () => {
     expect(extractDeliverables("I will do a reel and a static post")).toEqual({ reels: 1, posts: 1, stories: 0 });
     expect(extractDeliverables("I love making reels, sounds good")).toBeNull();
     expect(extractDeliverables("Yes, count me in!")).toBeNull();
+  });
+});
+
+describe("a price per reel is not a refusal to do the rest", () => {
+  it("is never read as the creator limiting their deliverables", () => {
+    for (const text of ["Hi, I only do for 50000 per reel", "My rate is 50000 per reel", "I charge ₹50,000 for a reel", "40k for a reel, 10k each story", "50000 a reel"]) {
+      expect(extractDeliverables(text), text).toBeNull();
+    }
+    expect(extractDeliverables("I can do only the reel")).toEqual({ reels: 1, posts: 0, stories: 0 });
+    expect(extractDeliverables("I can do just a reel, no static posts")).toEqual({ reels: 1, posts: 0, stories: 0 });
+  });
+
+  it("the model's reading is ignored unless the reply really limits the deliverables", () => {
+    const base = { intent: "counter" as const, fee: 50000, opt_out: false, escalation: null, confidence: 0.95, deliverables: { reels: 1, posts: 0, stories: 0 }, ack: null };
+    expect(verifyLabel(base, "Hi, I only do for 50000 per reel").deliverables).toBeNull();
+    expect(verifyLabel(base, "I can do only the reel for 50000").deliverables).toEqual({ reels: 1, posts: 0, stories: 0 });
+  });
+
+  it("so a creator quoting more per reel is countered at the maximum for the FULL package", async () => {
+    const runId = await campaign({ creators: 2, budget: 60000 }); // cap 30,000 for reel + post
+    await say(runId, 1, "Hi, I only do for 50000 per reel");
+    const row = await inv(runId, 1);
+    expect(row.offeredFee).toBe(30000);
+    expect(row.pkg).toEqual({ reels: 1, posts: 1, stories: 0 });
+    const last = provider.sent.filter((m) => m.subject.startsWith("[INV-001]")).at(-1)!;
+    expect(last.body).toContain("1 Reel + 1 Static post");
+    expect(last.body).toContain("₹30,000");
   });
 });

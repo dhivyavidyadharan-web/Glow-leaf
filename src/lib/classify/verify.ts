@@ -1,5 +1,6 @@
 import { appearsInText } from "@/lib/fees";
 import type { EscalationReason, ReplyLabel } from "@/lib/machine/types";
+import { LIMIT_CUE, stripPriceUnits } from "./heuristic";
 import type { ClassifierOutput } from "./schema";
 
 /** Code-side checks that run on every classification, whatever produced it. */
@@ -60,6 +61,8 @@ export function verifyLabel(raw: ClassifierOutput, replyText: string): ReplyLabe
   }
   if (intent === "auto_reply") fee = null;
   const d = raw.deliverables;
-  const deliverables = d && MENTIONS_DELIVERABLE.test(replyText) ? { reels: Math.max(0, Math.floor(d.reels || 0)), posts: Math.max(0, Math.floor(d.posts || 0)), stories: Math.max(0, Math.floor(d.stories || 0)) } : null;
+  // The model may only change the deliverables when the reply clearly limits them. A price "per reel" is not a limit.
+  const limiting = MENTIONS_DELIVERABLE.test(stripPriceUnits(replyText)) && LIMIT_CUE.test(stripPriceUnits(replyText));
+  const deliverables = d && limiting ? { reels: Math.max(0, Math.floor(d.reels || 0)), posts: Math.max(0, Math.floor(d.posts || 0)), stories: Math.max(0, Math.floor(d.stories || 0)) } : null;
   return { intent, fee, optOut, escalation, deliverables: deliverables && (deliverables.reels || deliverables.posts || deliverables.stories) ? deliverables : null, ack: cleanAck(raw.ack) };
 }

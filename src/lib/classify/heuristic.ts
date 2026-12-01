@@ -24,8 +24,19 @@ function candidateFee(text: string): number | null {
 const COUNT_WORD: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
 
 /** Only when the creator clearly says what they will (or can only) do. Casual mentions of a format do not count. */
-export function extractDeliverables(text: string): { reels: number; posts: number; stories: number } | null {
-  if (!/\b(only|just|can do|can only|will do|able to do|prefer|instead|without|rather)\b/i.test(text)) return null;
+/** "50000 per reel", "for a reel", "each story" quote a price. They do not say what the creator will or will not deliver. */
+export function stripPriceUnits(text: string): string {
+  return text
+    .replace(/\b(per|each|every)\s+(static posts?|posts?|reels?|stories|story)\b/gi, " ")
+    .replace(/(\d[\d,.]*\s*[kK]?)\s+(for a|for an|for one|for 1|a)\s+(static posts?|posts?|reels?|stories|story)\b/g, "$1 ");
+}
+
+/** A creator limiting what they deliver, as opposed to quoting a price. */
+export const LIMIT_CUE = /\b(only|just|can do|can only|will do|able to do|prefer|instead|without|rather|no (static )?posts?|not (do|doing) (static )?posts?)\b/i;
+
+export function extractDeliverables(raw: string): { reels: number; posts: number; stories: number } | null {
+  const text = stripPriceUnits(raw).replace(/\b(no|without|not|skip|skipping)\s+(\d+\s+|a\s+|an\s+|the\s+)?(static posts?|posts?|reels?|stories|story)\b/gi, " ");
+  if (!LIMIT_CUE.test(text)) return null;
   const out = { reels: 0, posts: 0, stories: 0 };
   const re = /(\d+|a|an|one|two|three|four|five)?\s*(static posts?|posts?|reels?|stories|story)\b/gi;
   for (const m of text.matchAll(re)) {
