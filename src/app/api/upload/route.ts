@@ -39,7 +39,7 @@ export async function POST(req: Request) {
 
     const parsed = settings ? await parseBasicRoster(input.buffer, settings) : await parseRoster(input.buffer);
     if (!parsed.ok) {
-      const runId = await rejectRun(db, deps, { errors: parsed.errors, managerEmails: parsed.managerEmails, filename: "upload.xlsx", hash });
+      const runId = await rejectRun(db, deps, { errors: parsed.errors, managerEmails: parsed.managerEmails, filename: settings?.name ?? "upload.xlsx", hash });
       return json({ ok: false, runId, errors: parsed.errors, emails: [] }, 422);
     }
 

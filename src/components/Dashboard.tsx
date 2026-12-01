@@ -343,11 +343,11 @@ export default function Dashboard() {
             </form>
           </div>
 
-          {runs.length > 0 && (
+          {runs.filter((r) => r.status !== "REJECTED" || r.id === runId).length > 0 && (
             <div className="mt-6">
               <div className="muted mb-2 text-xs">Your campaigns</div>
               <div className="flex gap-3 overflow-x-auto pb-2">
-                {runs.slice(0, 8).map((r) => (
+                {runs.filter((r) => r.status !== "REJECTED" || r.id === runId).slice(0, 8).map((r) => (
                   <button key={r.id} onClick={() => select(r.id)} className={`chip-move min-w-[220px] max-w-[260px] rounded-2xl border p-3 text-left ${r.id === runId ? "border-pink-400 bg-pink-500/15" : "border-white/15 bg-white/5"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-semibold">{r.name}</span>
