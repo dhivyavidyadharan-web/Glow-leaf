@@ -39,9 +39,16 @@ export async function autoplayStep(db: Db, deps: Deps, runId: string) {
 
   let [run] = await db.select().from(runs).where(eq(runs.id, runId));
   if (run && run.status === "ACTIVE" && replies === 0) {
-    const elapsed = (deps.now().getTime() - run.createdAt.getTime()) / 60000;
-    const target = CHECKPOINTS.find((c) => c > elapsed) ?? elapsed + 5;
-    await advanceRun(db, runId, Math.ceil(target - elapsed));
+    const vnow = deps.now().getTime() + run.clockOffsetMin * 60_000;
+    if (run.timing === "campaign") {
+      // Real campaigns run for days: skip one day at a time (or straight to the cutoff), so reminders fire in order.
+      const toCutoff = run.cutoffAt ? Math.ceil((run.cutoffAt.getTime() - vnow) / 60000) + 1 : 1440;
+      await advanceRun(db, runId, Math.max(1, Math.min(1440, toCutoff)));
+    } else {
+      const elapsed = (vnow - run.createdAt.getTime()) / 60000;
+      const target = CHECKPOINTS.find((c) => c > elapsed) ?? elapsed + 5;
+      await advanceRun(db, runId, Math.ceil(target - elapsed));
+    }
     await runTick(db, deps, { runId });
     [run] = await db.select().from(runs).where(and(eq(runs.id, runId)));
   }

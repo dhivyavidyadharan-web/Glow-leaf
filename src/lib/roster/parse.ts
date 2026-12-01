@@ -21,7 +21,11 @@ export type RosterErrorCode =
   | "INVALID_MANAGER_EMAIL"
   | "INVALID_FEE"
   | "NEGATIVE_FEE"
-  | "FEE_ORDER";
+  | "FEE_ORDER"
+  | "INVALID_BUDGET"
+  | "INVALID_GO_LIVE"
+  | "WINDOW_CLOSED"
+  | "NO_DELIVERABLES";
 
 export type RosterError = { code: RosterErrorCode; sheet: string; row: number | null; message: string };
 
@@ -58,11 +62,11 @@ export type ParseResult =
 export const MAX_INVITATIONS = 100;
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Drops a trailing currency hint such as "(INR)" or " INR" from a header, but never cuts into a real word like "followers". */
 const normHeader = (s: string) => norm(s.replace(/\(\s*(inr|rs\.?|rupees|₹)\s*\)\s*$/i, "").replace(/\s(inr|rupees)\s*$/i, ""));
 
-type Field = { key: string; required: boolean; aliases: string[] };
+export type Field = { key: string; required: boolean; aliases: string[] };
 
 const SHEETS = {
   creators: ["creators", "creator", "creatorlist", "roster"],
@@ -94,7 +98,7 @@ const INVITE_FIELDS: Field[] = [
 
 type CellValue = ExcelJS.CellValue;
 
-function primitive(v: CellValue): string | number | boolean | Date | null {
+export function primitive(v: CellValue): string | number | boolean | Date | null {
   if (v === null || v === undefined) return null;
   if (v instanceof Date || typeof v === "number" || typeof v === "boolean" || typeof v === "string") return v;
   if (typeof v === "object") {
@@ -106,14 +110,14 @@ function primitive(v: CellValue): string | number | boolean | Date | null {
   return String(v);
 }
 
-function asText(v: CellValue): string {
+export function asText(v: CellValue): string {
   const p = primitive(v);
   if (p === null) return "";
   if (p instanceof Date) return p.toISOString().slice(0, 10);
   return String(p).trim();
 }
 
-const isBlank = (v: CellValue) => asText(v) === "";
+export const isBlank = (v: CellValue) => asText(v) === "";
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 
@@ -169,14 +173,14 @@ export function parseRate(v: CellValue): number | null {
   return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 10) / 10 : null;
 }
 
-function parseBool(v: CellValue): boolean {
+export function parseBool(v: CellValue): boolean {
   const s = asText(v).toLowerCase();
   return ["y", "yes", "true", "1"].includes(s);
 }
 
 type SheetData = { columns: Map<string, number>; rows: { row: number; get: (key: string) => CellValue }[] };
 
-function readSheet(ws: ExcelJS.Worksheet, label: string, fields: Field[], errors: RosterError[]): SheetData | null {
+export function readSheet(ws: ExcelJS.Worksheet, label: string, fields: Field[], errors: RosterError[]): SheetData | null {
   let headerRowNum = 0;
   for (let r = 1; r <= Math.min(10, ws.rowCount); r++) {
     const values = (ws.getRow(r).values as CellValue[]).slice(1);

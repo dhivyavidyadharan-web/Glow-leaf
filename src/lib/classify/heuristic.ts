@@ -21,6 +21,23 @@ function candidateFee(text: string): number | null {
   return amounts.length ? amounts[0] : null;
 }
 
+const COUNT_WORD: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
+
+/** Only when the creator clearly says what they will (or can only) do. Casual mentions of a format do not count. */
+export function extractDeliverables(text: string): { reels: number; posts: number; stories: number } | null {
+  if (!/\b(only|just|can do|can only|will do|able to do|prefer|instead|without|rather)\b/i.test(text)) return null;
+  const out = { reels: 0, posts: 0, stories: 0 };
+  const re = /(\d+|a|an|one|two|three|four|five)?\s*(static posts?|posts?|reels?|stories|story)\b/gi;
+  for (const m of text.matchAll(re)) {
+    const n = m[1] ? (COUNT_WORD[m[1].toLowerCase()] ?? Number(m[1])) : 1;
+    const k = m[2].toLowerCase();
+    if (k.startsWith("reel")) out.reels += n;
+    else if (k.includes("post")) out.posts += n;
+    else out.stories += n;
+  }
+  return out.reels || out.posts || out.stories ? out : null;
+}
+
 export function classifyHeuristic(text: string): ClassifierOutput {
   const t = text.trim();
   if (!t) return { intent: "unclear", fee: null, opt_out: false, escalation: null, confidence: 0.9 };
@@ -43,5 +60,5 @@ export function classifyHeuristic(text: string): ClassifierOutput {
   else if (yes) intent = "yes";
   else intent = "unclear";
 
-  return { intent, fee, opt_out: false, escalation, confidence: intent === "unclear" ? 0.5 : 0.85 };
+  return { intent, fee, opt_out: false, escalation, confidence: intent === "unclear" ? 0.5 : 0.85, deliverables: extractDeliverables(t), ack: null };
 }

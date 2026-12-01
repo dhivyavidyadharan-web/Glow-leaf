@@ -3,9 +3,11 @@ import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { events, invitations, messages, runs } from "@/lib/db/schema";
 import { isTerminal } from "@/lib/machine/types";
+import type { CampaignSettings } from "@/lib/roster/campaign";
 import type { ParsedCreator, ParsedInvitation, RosterError } from "@/lib/roster/parse";
 import { sendEmail } from "@/lib/mail/send";
 import { buildSummaryLines } from "@/lib/summary";
+import { getTacticStats, summariseTactics } from "@/lib/learning/tactics";
 import { creatorSubject, renderCreatorEmail, renderRejection } from "@/lib/templates";
 import { ctxOf, logEvent, rowToInv, sendToCreator } from "./apply";
 import { buildScorecard } from "./scorecard";
@@ -28,7 +30,7 @@ export async function findRecentRun(db: Db, hash: string, now: Date) {
 export async function createRun(
   db: Db,
   deps: Deps,
-  input: { creators: ParsedCreator[]; invitations: ParsedInvitation[]; managerEmails: string[]; filename: string; hash: string; hold?: boolean },
+  input: { creators: ParsedCreator[]; invitations: ParsedInvitation[]; managerEmails: string[]; filename: string; hash: string; hold?: boolean; settings?: CampaignSettings },
 ): Promise<string> {
   const now = deps.now();
   const byCreator = new Map(input.creators.map((c) => [c.creatorId, c]));
@@ -42,7 +44,18 @@ export async function createRun(
         status: input.hold ? ("DRAFT" as const) : ("ACTIVE" as const),
         managerEmails: [...new Set(input.invitations.map((i) => i.managerEmail))],
         createdAt: now,
-        hardDeadlineAt: new Date(now.getTime() + deps.timers.hardDeadlineMin * 60_000),
+        hardDeadlineAt: input.settings ? input.settings.cutoffAt : new Date(now.getTime() + deps.timers.hardDeadlineMin * 60_000),
+        ...(input.settings
+          ? {
+              campaignName: input.settings.name,
+              goLive: input.settings.goLive,
+              cutoffAt: input.settings.cutoffAt,
+              totalBudget: input.settings.budget,
+              maxPerCreator: input.settings.maxPerCreator,
+              wanted: input.settings.deliverables,
+              timing: "campaign" as const,
+            }
+          : {}),
       })
       .returning();
     await tx.insert(invitations).values(
@@ -71,6 +84,7 @@ export async function createRun(
           offeredFee: c.standardFee,
           lastStatedFee: c.standardFee,
           doNotContact: c.doNotContact,
+          ...(input.settings ? { wanted: input.settings.deliverables, pkg: input.settings.deliverables } : {}),
         };
       }),
     );
@@ -161,7 +175,8 @@ export async function managerDecision(db: Db, deps: Deps, runId: string, inviteI
     const [row] = await t.select().from(invitations).where(and(eq(invitations.runId, runId), eq(invitations.id, inviteId))).for("update");
     if (!row) return { ok: false as const, error: `No invitation ${inviteId} in this run.` };
     if (row.state !== "ESCALATED") return { ok: false as const, error: "Only escalated invitations are waiting for a human decision." };
-    const now = deps.now();
+    const [clock] = await t.select({ o: runs.clockOffsetMin }).from(runs).where(eq(runs.id, runId));
+    const now = new Date(deps.now().getTime() + (clock?.o ?? 0) * 60_000); // on the run's own clock
     const note = (d.note ?? "").trim().slice(0, 2000);
 
     let fee = row.offeredFee;
@@ -227,16 +242,10 @@ export async function getDrafts(db: Db, runId: string) {
   return { invites, templates };
 }
 
-/** Demo helper: moves the run's clock forward by shifting its start time back, so reminders and cut-offs can be shown in seconds. */
+/** Demo helper: skips this run's clock ahead, so reminders and the go-live cutoff can be shown in seconds instead of days. */
 export async function advanceRun(db: Db, runId: string, minutes: number) {
-  const m = Math.max(0, Math.min(500, Math.round(minutes)));
-  await db
-    .update(runs)
-    .set({
-      createdAt: sql`${runs.createdAt} - (${m} * interval '1 minute')`,
-      hardDeadlineAt: sql`${runs.hardDeadlineAt} - (${m} * interval '1 minute')`,
-    })
-    .where(eq(runs.id, runId));
+  const m = Math.max(0, Math.min(60 * 24 * 400, Math.round(minutes)));
+  await db.update(runs).set({ clockOffsetMin: sql`${runs.clockOffsetMin} + ${m}` }).where(eq(runs.id, runId));
   await logEvent(db, runId, null, "clock_advanced", { minutes: m });
 }
 
@@ -258,8 +267,55 @@ export async function getRunView(db: Db, runId: string, now = new Date()) {
   }));
   const runMessages = msgs.filter((m) => !m.invitationId).map((m) => ({ id: m.id, direction: m.direction, kind: m.kind, to: m.toEmail, subject: m.subject, body: m.body, at: m.createdAt }));
   const scorecard = run.status === "DRAFT" ? [] : buildScorecard({ invitations: view, runMessages, settled: allDone });
+  // Campaign-level numbers (only for campaigns set up from the dashboard)
+  const vnow = now.getTime() + run.clockOffsetMin * 60_000;
+  let campaign: null | {
+    name: string | null;
+    goLive: string | null;
+    totalBudget: number | null;
+    committed: number;
+    remaining: number | null;
+    avgFee: number | null;
+    daysToGoLive: number | null;
+    daysToCutoff: number | null;
+    wanted: unknown;
+    reachedOut: number;
+    replied: number;
+    confirmed: number;
+    agreed: { reel: number; post: number; story: number };
+  } = null;
+  if (run.timing === "campaign") {
+    const confirmed = invs.filter((i) => i.state === "CONFIRMED");
+    const committed = confirmed.reduce((a, i) => a + (i.agreedFee ?? 0), 0);
+    const pk = confirmed.map((i) => i.agreedPackage ?? i.pkg ?? i.wanted);
+    let daysToGoLive: number | null = null;
+    if (run.goLive && /^\d{4}-\d{2}-\d{2}$/.test(run.goLive)) {
+      const [y, m, d] = run.goLive.split("-").map(Number);
+      daysToGoLive = Math.round((Date.UTC(y, m - 1, d) - vnow) / 86_400_000);
+    }
+    campaign = {
+      name: run.campaignName,
+      goLive: run.goLive,
+      totalBudget: run.totalBudget,
+      committed,
+      remaining: run.totalBudget === null ? null : Math.max(0, run.totalBudget - committed),
+      avgFee: confirmed.length ? Math.round(committed / confirmed.length) : null,
+      daysToGoLive,
+      daysToCutoff: run.cutoffAt ? Math.ceil((run.cutoffAt.getTime() - vnow) / 86_400_000) : null,
+      wanted: run.wanted,
+      reachedOut: invs.filter((i) => i.inviteSentAt).length,
+      replied: invs.filter((i) => i.hasReplied).length,
+      confirmed: confirmed.length,
+      agreed: {
+        reel: pk.filter((p) => p && p.reels > 0).length,
+        post: pk.filter((p) => p && p.posts > 0).length,
+        story: pk.filter((p) => p && p.stories > 0).length,
+      },
+    };
+  }
   return {
-    run: { ...run, elapsedMin: Math.max(0, Math.round((now.getTime() - run.createdAt.getTime()) / 60000)), allSettled: allDone },
+    campaign,
+    run: { ...run, elapsedMin: Math.max(0, Math.round((now.getTime() + run.clockOffsetMin * 60_000 - run.createdAt.getTime()) / 60000)), allSettled: allDone },
     scorecard,
     runMessages,
     summary: allDone ? buildSummaryLines(invs.map((i) => ({ inviteId: i.id, state: i.state, agreedFee: i.agreedFee }))).join("\n") : null,
@@ -316,6 +372,7 @@ export async function getInsights(db: Db) {
     avgAgreedVsStandard: confirmed.length ? Math.round((confirmed.reduce((a, i) => a + i.agreedFee! / i.standardFee, 0) / confirmed.length) * 100) : null,
     escalations,
     feedback,
+    tactics: summariseTactics(await getTacticStats(db)),
     advice,
     note: "These insights are advice only. They never change a fee, a limit or a rule.",
   };

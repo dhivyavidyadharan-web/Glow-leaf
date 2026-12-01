@@ -1,4 +1,5 @@
 import { makeClassifier, type Classifier } from "@/lib/classify";
+import type { StyleStats } from "@/lib/learning/tactics";
 import { timerConfigFromEnv } from "@/lib/machine/timing";
 import type { TimerConfig } from "@/lib/machine/types";
 import { FakeMailProvider } from "@/lib/mail/fake";
@@ -17,6 +18,8 @@ export type Deps = {
   /** Reads new replies from the inbox. Absent in fake mode (replies are injected through the simulator instead). */
   fetchInbound?: () => Promise<InboundMail[]>;
   now: () => Date;
+  /** Which drafting styles have worked so far (loaded at the start of each tick). */
+  styleStats?: StyleStats;
 };
 
 /**

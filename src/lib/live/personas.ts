@@ -29,7 +29,7 @@ export const PERSONAS: Persona[] = [
     script: (f) => [1, 2, 3, 4, 5, 6].map((k) => `Could you do ${money(r100(f.standardFee + ((f.maxFee - f.standardFee) * k) / 7))}?`),
   },
   { key: "adreuse", label: "Asks about ad usage rights", script: () => ["Can you reuse my content in paid ads? What are the usage rights?"] },
-  { key: "sure", label: "Casual yes", script: () => ["Sounds good"] },
+  { key: "reelonly", label: "Offers only the reel, then agrees", script: () => ["I can do only the reel", "yes"] },
   { key: "below", label: "Asks below the standard fee, then agrees", script: (f) => [`I'd do it for ${money(r500(f.standardFee * 0.7))}`, "ok"] },
 ];
 

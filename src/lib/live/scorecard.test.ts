@@ -71,3 +71,15 @@ describe("rubric scorecard", () => {
     expect(n.facts.join(" ")).toMatch(/1 send attempt stopped/);
   });
 });
+
+describe("scorecard with reduced deliverables", () => {
+  const wanted = { reels: 1, posts: 1, stories: 0 };
+  it("a creator doing only the reel is checked against the reel's share, not the full package minimum", () => {
+    const reelOnly = inv({ standardFee: 10000, maxFee: 20000, offeredFee: 7100, agreedFee: 7100, wanted, pkg: { reels: 1, posts: 0, stories: 0 }, messages: [], events: [] });
+    expect(get(buildScorecard({ invitations: [reelOnly], runMessages: [], settled: true }), "negotiation").status).toBe("pass");
+  });
+  it("but the same fee for the full package is still too low", () => {
+    const full = inv({ standardFee: 10000, maxFee: 20000, offeredFee: 7100, agreedFee: 7100, wanted, pkg: wanted, messages: [], events: [] });
+    expect(get(buildScorecard({ invitations: [full], runMessages: [], settled: true }), "negotiation").status).toBe("fail");
+  });
+});

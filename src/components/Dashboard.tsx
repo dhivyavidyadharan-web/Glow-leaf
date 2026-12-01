@@ -10,6 +10,7 @@ type Insights = {
   replyRate: number | null;
   counters: { used: number; accepted: number; acceptedRate: number | null };
   feedback?: { inviteId: string | null; note: string; action: string }[];
+  tactics?: { key: string; kind: string; label: string; sent: number; replyRate: number; dealRate: number; best: boolean }[];
   advice: string[];
 };
 
@@ -30,6 +31,8 @@ export default function Dashboard() {
   const [open, setOpen] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const [insights, setInsights] = useState<Insights | null>(null);
+  const [form, setForm] = useState({ name: "", goLive: "", budget: "", maxPerCreator: "", reels: 1, posts: 0, stories: 0, email: "" });
+  const [file, setFile] = useState<File | null>(null);
 
   // ---------- loading ----------
   const loadRuns = useCallback(async () => {
@@ -97,7 +100,15 @@ export default function Dashboard() {
       select(j.runId); // a rejected file is saved too, so the problems can be shown
       await loadRuns();
     }
-    setProblem(j?.errors?.length > 1 ? `Your file has ${j.errors.length} problems, so nothing was sent. Nothing leaves until the whole file is right.` : (j?.errors?.[0]?.message ?? "Something went wrong."));
+    const errs: { sheet?: string; message: string }[] = j?.errors ?? [];
+    const settingsErrs = errs.filter((e) => e.sheet === "Campaign");
+    setProblem(
+      settingsErrs.length
+        ? settingsErrs.map((e) => e.message).join(" ")
+        : errs.length > 1
+          ? `Your file has ${errs.length} problems, so nothing was sent. Nothing leaves until the whole file is right.`
+          : (errs[0]?.message ?? "Something went wrong."),
+    );
     return null;
   }
 
@@ -151,16 +162,31 @@ export default function Dashboard() {
       await runQuick({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(d) }, meta);
       return;
     }
-    const { buildMock } = await import("@/lib/mockRoster");
-    const id = await startLive({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(buildMock()) });
+    const { sampleCampaign } = await import("@/lib/mockRoster");
+    const id = await startLive({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sampleCampaign()) });
     if (id) await playToEnd(id);
   }
 
-  async function uploadFile(file: File) {
-    const form = new FormData();
-    form.append("file", file);
-    if (offline) await runQuick({ method: "POST", body: form }, {});
-    else await startLive({ method: "POST", body: form });
+  async function startCampaign() {
+    if (!file) {
+      setProblem("Choose your creators sheet first. It is an Excel file with names and emails.");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    const fields: Record<string, string> = {
+      campaign_name: form.name,
+      go_live: form.goLive,
+      budget: form.budget,
+      max_per_creator: form.maxPerCreator,
+      reels: String(form.reels),
+      posts: String(form.posts),
+      stories: String(form.stories),
+      manager_email: form.email,
+    };
+    for (const [k, v] of Object.entries(fields)) if (v !== "") fd.append(k, v);
+    const id = await startLive({ method: "POST", body: fd });
+    if (id) setFile(null);
   }
 
   async function act(path: string, body?: object) {
@@ -187,7 +213,7 @@ export default function Dashboard() {
         <div className="blob c" />
       </div>
 
-      <main className="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-8">
+      <main className="mx-auto w-full min-w-0 max-w-7xl px-4 pb-24 pt-6 sm:px-8">
         {/* Header */}
         <header className="rise mb-8 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -217,54 +243,95 @@ export default function Dashboard() {
             e.preventDefault();
             setDrag(false);
             const f = e.dataTransfer.files?.[0];
-            if (f) uploadFile(f);
+            if (f) setFile(f);
           }}
         >
-          <div className="grid items-center gap-8 lg:grid-cols-[1.4fr_1fr]">
+          <div className="grid items-start gap-8 lg:grid-cols-[1.05fr_1fr]">
             <div>
               <h2 className="text-3xl font-extrabold leading-tight sm:text-5xl">
-                Upload a campaign.
+                Tell us the campaign.
                 <br />
                 <span className="grad-text">The agent does the rest.</span>
               </h2>
               <p className="muted mt-4 max-w-xl text-base sm:text-lg">
-                It emails every creator, talks through the fee and what they will deliver, and stays inside your budget. It only calls you when a person should decide.
+                Add your creators and your budget. The agent emails every creator, replies whenever they write back, talks through the fee and what they will deliver, and stays inside your budget.
               </p>
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <label className="btn cursor-pointer">
-                  📤 Upload creators &amp; campaign
-                  <input
-                    type="file"
-                    accept=".xlsx"
-                    className="hidden"
-                    disabled={busy}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) uploadFile(f);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-                <button className="btn-ghost" onClick={sample} disabled={busy}>
-                  ▶ Watch a sample campaign
-                </button>
+              <div className="mt-6 grid grid-cols-2 gap-3">
+                {[
+                  ["1", "You set the campaign", "Name, go-live date, budget, deliverables"],
+                  ["2", "It reaches out", "Personal emails, a reminder after 1 day"],
+                  ["3", "It negotiates", "Fee and deliverables, never past your budget"],
+                  ["4", "You see the rundown", "Reached, replied, confirmed, spend"],
+                ].map(([n, t, dsc], i) => (
+                  <div key={n} className="rise rounded-2xl border border-white/10 bg-white/5 p-4" style={{ animationDelay: `${i * 90}ms` }}>
+                    <div className="mb-2 grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-pink-400 to-violet-600 text-xs font-bold">{n}</div>
+                    <div className="text-sm font-semibold">{t}</div>
+                    <div className="muted mt-0.5 text-xs">{dsc}</div>
+                  </div>
+                ))}
               </div>
-              <p className="muted mt-3 text-xs">Drop an Excel file anywhere on this card. Talks close {LEAD_TIME_DAYS} days before go-live, so creators have time to make and get content approved.</p>
+              <button className="btn-ghost mt-5" onClick={sample} disabled={busy}>
+                ▶ Watch a sample campaign
+              </button>
             </div>
-            <div className="hidden grid-cols-2 gap-3 lg:grid">
-              {[
-                ["1", "Upload", "Your creators, fees and go-live date"],
-                ["2", "Agent reaches out", "Personal emails, in your brand voice"],
-                ["3", "It negotiates", "Fee and deliverables, never past your limit"],
-                ["4", "You get a summary", "Only called in when it matters"],
-              ].map(([n, t, d], i) => (
-                <div key={n} className="rise rounded-2xl border border-white/10 bg-white/5 p-4" style={{ animationDelay: `${i * 90}ms` }}>
-                  <div className="mb-2 grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-pink-400 to-violet-600 text-xs font-bold">{n}</div>
-                  <div className="text-sm font-semibold">{t}</div>
-                  <div className="muted mt-0.5 text-xs">{d}</div>
+
+            <form
+              className="rounded-3xl border border-white/15 bg-black/20 p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                startCampaign();
+              }}
+            >
+              <h3 className="text-lg font-bold">New campaign</h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Campaign name">
+                  <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Monsoon shampoo launch" className="w-full px-3 py-2 text-sm" />
+                </Field>
+                <Field label="Goes live on">
+                  <input type="date" value={form.goLive} onChange={(e) => setForm({ ...form, goLive: e.target.value })} className="w-full px-3 py-2 text-sm" />
+                </Field>
+                <Field label="Total budget (₹)">
+                  <input inputMode="numeric" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="150000" className="w-full px-3 py-2 text-sm" />
+                </Field>
+                <Field label="Most for one creator (₹)" hint="Optional">
+                  <input inputMode="numeric" value={form.maxPerCreator} onChange={(e) => setForm({ ...form, maxPerCreator: e.target.value })} placeholder="Share of budget" className="w-full px-3 py-2 text-sm" />
+                </Field>
+              </div>
+              <div className="mt-3">
+                <div className="muted mb-1 text-xs">What do you want from each creator?</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      ["reels", "🎬 Reels"],
+                      ["posts", "🖼 Static posts"],
+                      ["stories", "📱 Stories"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <label key={k} className="rounded-xl border border-white/15 bg-white/5 p-2 text-xs">
+                      {label}
+                      <input type="number" min={0} max={10} value={form[k]} onChange={(e) => setForm({ ...form, [k]: Math.max(0, Number(e.target.value) || 0) })} className="mt-1 w-full px-2 py-1 text-sm" />
+                    </label>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </div>
+              <div className="mt-3">
+                <Field label="Your email (for the summary)">
+                  <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@brand.com" className="w-full px-3 py-2 text-sm" />
+                </Field>
+              </div>
+              <label className="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/25 bg-white/5 p-3 text-sm">
+                <span className="text-xl">📄</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{file ? file.name : "Choose your creators sheet"}</span>
+                  <span className="muted block text-xs">Excel with names and emails (or drop it on this card)</span>
+                </span>
+                <input type="file" accept=".xlsx" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              </label>
+              <button className="btn mt-4 w-full" disabled={busy || offline}>
+                🚀 Start outreach
+              </button>
+              {offline && <p className="mt-2 text-xs text-amber-200">Starting a real campaign needs the database, which isn&apos;t connected here yet. Try the sample campaign instead.</p>}
+            </form>
           </div>
 
           {runs.length > 0 && (
@@ -288,7 +355,7 @@ export default function Dashboard() {
         {problem && <div className="pop mt-4 rounded-2xl border border-rose-400/50 bg-rose-500/15 px-5 py-3 text-sm text-rose-100">{problem}</div>}
         {offline && !campaign && (
           <div className="mt-4 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-5 py-3 text-sm text-amber-100">
-            Saved campaigns need the database, which isn&apos;t connected here yet. You can still watch the sample campaign or check a file.
+            Saved campaigns need the database, which isn&apos;t connected here yet. You can still watch the sample campaign.
           </div>
         )}
 
@@ -316,8 +383,10 @@ export default function Dashboard() {
 
         {campaign && stats && campaign.status !== "REJECTED" && (
           <>
+            {campaign.campaign && <Rundown c={campaign} />}
+
             {/* Dates */}
-            {nearest !== null && (
+            {nearest !== null && !campaign.campaign && (
               <section className="rise mt-6 flex flex-wrap gap-3 text-sm">
                 <div className="glass px-4 py-2">
                   🗓 Goes live in <b>{nearest}</b> day{nearest === 1 ? "" : "s"}
@@ -345,11 +414,11 @@ export default function Dashboard() {
                   <span className="text-xs">{stats.ceiling ? Math.round((stats.spent / stats.ceiling) * 100) : 0}%</span>
                 </Ring>
                 <div>
-                  <div className="muted text-xs">Of approved budget used</div>
+                  <div className="muted text-xs">{campaign.campaign ? "Of campaign budget used" : "Of approved budget used"}</div>
                   <div className="text-lg font-bold">
                     <Counter value={stats.spent} prefix="₹" />
                   </div>
-                  <div className="text-xs text-emerald-300">Saved {inr(stats.saved)}</div>
+                  <div className="text-xs text-emerald-300">{stats.budgetLeft !== null ? `${inr(stats.budgetLeft)} left` : `Saved ${inr(stats.saved)}`}</div>
                 </div>
               </div>
             </section>
@@ -406,7 +475,7 @@ export default function Dashboard() {
             </section>
 
             {/* Panels */}
-            <section className="mt-8 grid gap-4 lg:grid-cols-3">
+            <section className="mt-8 grid gap-4 lg:grid-cols-2">
               <SafetyPanel campaign={campaign} />
               <RiskPanel campaign={campaign} nearest={nearest} />
               <LearningPanel insights={insights} />
@@ -516,44 +585,158 @@ function RiskPanel({ campaign, nearest }: { campaign: CampaignView; nearest: num
   );
 }
 
+const KIND_TITLE: Record<string, string> = { invite: "First email", restate_fee: "Confirming a fee", counter_max: "Our best offer", reminder: "Reminders" };
+
 function LearningPanel({ insights }: { insights: Insights | null }) {
+  const tactics = (insights?.tactics ?? []).filter((t) => t.sent > 0);
+  const kinds = [...new Set(tactics.map((t) => t.kind))];
   return (
-    <div className="glass rise p-5">
-      <h3 className="text-lg font-bold">🧠 What the agent has learned</h3>
-      <p className="muted mb-3 text-xs">From finished conversations and your feedback. Advice only: it never changes your budget.</p>
-      {!insights || insights.totals.invitations === 0 ? (
-        <p className="muted text-sm">Nothing yet. After your first campaigns finish, patterns show up here.</p>
+    <div className="glass rise p-5 lg:col-span-2">
+      <h3 className="text-lg font-bold">🧠 Which replies are working</h3>
+      <p className="muted mb-3 text-xs">The agent writes every email in a few styles and watches which ones get answers and deals. It leans toward what works. It only changes the wording, never your budget.</p>
+      {!insights || tactics.length === 0 ? (
+        <p className="muted text-sm">Nothing yet. After a few emails go out and creators answer, you will see which style works best here.</p>
       ) : (
-        <>
-          <div className="mb-3 grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded-xl bg-white/10 p-2">
-              <div className="text-lg font-bold">{insights.totals.CONFIRMED}</div>deals
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {kinds.map((k) => (
+            <div key={k} className="rounded-2xl bg-white/5 p-3">
+              <div className="mb-2 text-sm font-semibold">{KIND_TITLE[k] ?? k}</div>
+              <ul className="space-y-2">
+                {tactics
+                  .filter((t) => t.kind === k)
+                  .map((t) => (
+                    <li key={t.key} className="text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {t.best && <span className="mr-1 text-amber-300">★</span>}
+                          {t.label}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+                        <div className="h-full rounded-full bg-gradient-to-r from-pink-400 to-violet-500 transition-all duration-1000" style={{ width: `${Math.max(3, t.dealRate)}%` }} />
+                      </div>
+                      <div className="muted mt-0.5">
+                        sent {t.sent} · replied {t.replyRate}% · deals {t.dealRate}%
+                      </div>
+                    </li>
+                  ))}
+              </ul>
             </div>
-            <div className="rounded-xl bg-white/10 p-2">
-              <div className="text-lg font-bold">{insights.replyRate ?? 0}%</div>replied
-            </div>
-            <div className="rounded-xl bg-white/10 p-2">
-              <div className="text-lg font-bold">{insights.counters.acceptedRate ?? 0}%</div>took our best offer
-            </div>
-          </div>
-          <ul className="space-y-1.5 text-sm">
-            {insights.advice.slice(0, 4).map((a, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="text-pink-300">★</span>
-                {a}
-              </li>
-            ))}
-          </ul>
-          {insights.feedback && insights.feedback.length > 0 && (
-            <div className="mt-3 border-t border-white/10 pt-2 text-xs">
-              <div className="muted mb-1">Your recent feedback</div>
-              {insights.feedback.slice(0, 2).map((f, i) => (
-                <div key={i}>“{f.note}”</div>
-              ))}
-            </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
+      {insights && insights.advice.length > 0 && (
+        <ul className="mt-4 space-y-1.5 text-sm">
+          {insights.advice.slice(0, 3).map((a, i) => (
+            <li key={i} className="flex gap-2">
+              <span className="text-pink-300">★</span>
+              {a}
+            </li>
+          ))}
+        </ul>
+      )}
+      {insights?.feedback && insights.feedback.length > 0 && (
+        <div className="mt-3 border-t border-white/10 pt-2 text-xs">
+          <div className="muted mb-1">Your recent feedback</div>
+          {insights.feedback.slice(0, 2).map((f, i) => (
+            <div key={i}>“{f.note}”</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="muted mb-1 block text-xs">
+        {label} {hint && <span className="opacity-70">({hint})</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+/** The campaign-level picture: who was reached, who replied, who confirmed, what they agreed to deliver, and the budget. */
+function Rundown({ c }: { c: CampaignView }) {
+  const k = c.campaign!;
+  const total = Math.max(1, k.reachedOut);
+  const bars = [
+    { label: "Reached out", n: k.reachedOut, tone: "from-violet-400 to-indigo-500" },
+    { label: "Replied", n: k.replied, tone: "from-fuchsia-400 to-pink-500" },
+    { label: "Confirmed", n: k.confirmed, tone: "from-emerald-400 to-teal-500" },
+  ];
+  const w = k.wanted;
+  const pct = k.totalBudget ? Math.round((k.committed / k.totalBudget) * 100) : 0;
+  const closed = k.daysToCutoff !== null && k.daysToCutoff <= 0;
+  return (
+    <section className="glass rise mt-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-xl font-bold">{k.name ?? "Campaign"} <span className="muted text-sm font-normal">· campaign rundown</span></h3>
+        <div className="flex flex-wrap gap-2 text-sm">
+          {k.daysToGoLive !== null && (
+            <span className="rounded-full border border-white/15 bg-white/5 px-3 py-1">
+              🗓 Goes live in <b>{Math.max(0, k.daysToGoLive)}</b> day{k.daysToGoLive === 1 ? "" : "s"}
+            </span>
+          )}
+          <span className={`rounded-full border px-3 py-1 ${closed ? "border-rose-400/60 bg-rose-500/10" : "border-white/15 bg-white/5"}`}>
+            {closed ? "⏳ Talks have closed (creators need 4 days to make and approve content)" : <>⏳ Talks close in <b>{k.daysToCutoff}</b> day{k.daysToCutoff === 1 ? "" : "s"}</>}
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-6 lg:grid-cols-3">
+        <div>
+          <div className="muted mb-2 text-xs uppercase tracking-wide">Creators</div>
+          <div className="space-y-3">
+            {bars.map((b) => (
+              <div key={b.label}>
+                <div className="mb-1 flex justify-between text-sm">
+                  <span>{b.label}</span>
+                  <span className="font-semibold"><Counter value={b.n} /></span>
+                </div>
+                <div className="h-2.5 overflow-hidden rounded-full bg-white/10">
+                  <div className={`h-full rounded-full bg-gradient-to-r ${b.tone} transition-all duration-1000`} style={{ width: `${Math.round((b.n / total) * 100)}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="muted mb-2 text-xs uppercase tracking-wide">Agreed to deliver</div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {w && w.reels > 0 && <Deliv emoji="🎬" label="Reel" n={k.agreed.reel} />}
+            {w && w.posts > 0 && <Deliv emoji="🖼" label="Static post" n={k.agreed.post} />}
+            {w && w.stories > 0 && <Deliv emoji="📱" label="Stories" n={k.agreed.story} />}
+          </div>
+          <p className="muted mt-2 text-xs">Creators who confirmed and said yes to each item.</p>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <Ring pct={pct} size={104}>
+            <span className="text-sm">{pct}%</span>
+          </Ring>
+          <div className="text-sm">
+            <div className="muted text-xs">Budget used</div>
+            <div className="text-xl font-bold"><Counter value={k.committed} prefix="₹" /></div>
+            <div className="muted text-xs">of {k.totalBudget ? inr(k.totalBudget) : "—"}</div>
+            {k.remaining !== null && <div className="text-xs text-emerald-300">{inr(k.remaining)} left</div>}
+            {k.avgFee !== null && <div className="muted text-xs">Average deal {inr(k.avgFee)}</div>}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Deliv({ emoji, label, n }: { emoji: string; label: string; n: number }) {
+  return (
+    <div className="rounded-2xl bg-white/8 p-3">
+      <div className="text-xl">{emoji}</div>
+      <div className="text-2xl font-extrabold"><Counter value={n} /></div>
+      <div className="muted text-[11px]">{label}</div>
     </div>
   );
 }

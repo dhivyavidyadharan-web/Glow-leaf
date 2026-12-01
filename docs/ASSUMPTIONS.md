@@ -26,6 +26,15 @@ The course master prompt is the source of truth. Items marked **CHANGED** replac
   facts from the sheet (never follower counts, to keep amounts out of the email).
 - **ADDED - optional draft review.** `hold: true` pauses a run until a human approves the drafts. Off by default.
 
+- **ADDED - campaign mode (days, set up on the dashboard).** Name, go-live date, total budget, optional max per creator, deliverables and the manager's email come from the
+  dashboard form; the sheet needs only names and emails. Reminders after 1 day and 2 more days of silence (also mid-negotiation), talks stay open until go-live minus 4 days,
+  no cap on back-and-forth. The course's 2-hour timing and `/api/run` are unchanged: they remain the "demo" timing.
+- **ADDED - budget semantics (my reading, easy to change).** The budget typed on the dashboard is the **total for the whole campaign**. With no fee column in the sheet, one creator
+  can get at most an equal share of it (or the cap the manager sets) and the first offer is 70% of that. The total is a hard ceiling: each creator's maximum shrinks to what is left.
+- **ADDED - deliverables.** Value weights reel 60, static post 25, story 7.5. A creator offering fewer items gets a proportionally lower opening fee and maximum. Items beyond
+  what the campaign wants are ignored. The fee negotiation for the package follows the same rules as before.
+- **ADDED - learning on email replies.** Drafting styles per email type, chosen by smoothed deal rate with exploration. Wording only. No insights screenshots.
+
 ## Interpretations I chose (safest reading)
 - Stack deviations: Excel is read with `exceljs` (already installed, same job as SheetJS); Gmail uses `nodemailer` (SMTP) and `imapflow` (IMAP)
   instead of the `googleapis` OAuth package; code lives under `src/` (Next.js `src` dir) rather than the repo root.

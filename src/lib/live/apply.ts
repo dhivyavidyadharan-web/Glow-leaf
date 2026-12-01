@@ -1,9 +1,11 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db";
-import { events, invitations, messages, type InvitationRow } from "@/lib/db/schema";
-import { transition } from "@/lib/machine/transition";
+import { events, invitations, messages, runs, type InvitationRow, type Run } from "@/lib/db/schema";
+import { limitsOf, transition } from "@/lib/machine/transition";
 import type { Event, Inv, Template } from "@/lib/machine/types";
 import { sendEmail } from "@/lib/mail/send";
+import { chooseStyle, STYLES } from "@/lib/learning/tactics";
+import { pkgText } from "@/lib/machine/package";
 import { agentActionText, renderCreatorEmail, renderEscalation, type ConversationLine } from "@/lib/templates";
 import type { Deps } from "./deps";
 
@@ -22,6 +24,9 @@ export const rowToInv = (r: InvitationRow): Inv => ({
   closingSent: r.closingSent,
   hasReplied: r.hasReplied,
   replyCount: r.replyCount,
+  wanted: r.wanted ?? null,
+  pkg: r.pkg ?? r.wanted ?? null,
+  reminderCount: r.reminderCount,
 });
 
 const invToSet = (i: Inv) => ({
@@ -37,8 +42,12 @@ const invToSet = (i: Inv) => ({
   closingSent: i.closingSent,
   hasReplied: i.hasReplied,
   replyCount: i.replyCount,
+  pkg: i.pkg,
+  reminderCount: i.reminderCount,
   updatedAt: new Date(),
 });
+
+const isDone = (i: Inv) => ["CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"].includes(i.state);
 
 export const logEvent = (db: Db, runId: string, invitationId: string | null, type: string, data: Record<string, unknown> = {}) =>
   db.insert(events).values({ runId, invitationId, type, data });
@@ -62,8 +71,12 @@ export async function sendToCreator(
   template: Template | "invite",
   fee: number | undefined,
   state: { next: Inv; closingSentBefore: boolean },
+  extra: { ack?: string | null } = {},
 ): Promise<{ sent: boolean; reason?: string; threadId?: string }> {
-  const rendered = renderCreatorEmail(template, ctxOf(row), fee);
+  // Drafting style: rotated until each has been tried, then mostly the one that has worked best. Only the wording changes.
+  const style = chooseStyle(template, `${row.runId}:${row.id}:${template}:${state.next.replyCount}`, deps.styleStats ?? {});
+  const base = ctxOf(row);
+  const rendered = renderCreatorEmail(template, { ...base, style, ack: extra.ack ?? null, deliverables: state.next.wanted ? pkgText(state.next.pkg ?? state.next.wanted) : base.deliverables }, fee);
   const res = await sendEmail(deps.provider, {
     audience: "creator",
     message: { to: row.creatorEmail, ...rendered, threadId: row.threadId },
@@ -92,8 +105,12 @@ export async function sendToCreator(
     providerMessageId: res.result.id,
     threadId: res.result.threadId,
     processedAt: new Date(),
+    tactic: STYLES[template] ? `${template}:${style}` : null,
   });
-  await logEvent(db, row.runId, row.id, "email_sent", { kind: template, fee });
+  await logEvent(db, row.runId, row.id, "email_sent", { kind: template, fee, style: STYLES[template] ? style : undefined });
+  // Stored on the run's own clock (which the demo can skip ahead), so "silent for 1 day" means the same thing everywhere.
+  const [clock] = await db.select({ o: runs.clockOffsetMin }).from(runs).where(eq(runs.id, row.runId));
+  await db.update(invitations).set({ lastOutboundAt: new Date(deps.now().getTime() + (clock?.o ?? 0) * 60_000) }).where(and(eq(invitations.runId, row.runId), eq(invitations.id, row.id)));
   return { sent: true, threadId: res.result.threadId };
 }
 
@@ -101,10 +118,35 @@ export async function sendToCreator(
  * Applies one event to one invitation: runs the pure state machine, saves the new state, and sends the resulting emails.
  * Call inside a transaction that already holds the row lock.
  */
-export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Event, replyText = ""): Promise<Inv> {
+export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Event, replyText = "", run?: Run): Promise<Inv> {
   const before = rowToInv(row);
-  const { next, actions } = transition(before, ev, { maxExchanges: deps.maxExchanges });
+  const campaign = run?.timing === "campaign";
+
+  // The campaign's total budget is a hard ceiling too. What is left is what this creator can be offered, never more.
+  if (run?.totalBudget) {
+    const [spent] = await db
+      .select({ s: sql<number>`coalesce(sum(${invitations.agreedFee}), 0)` })
+      .from(invitations)
+      .where(and(eq(invitations.runId, row.runId), eq(invitations.state, "CONFIRMED"), ne(invitations.id, row.id)));
+    const remaining = Math.max(0, run.totalBudget - Number(spent?.s ?? 0));
+    const stdForScope = limitsOf({ ...before, maxFee: row.maxFee }).std;
+    const needed = Math.max(stdForScope, before.offeredFee, before.lastStatedFee ?? 0);
+    // Only a reply can change a fee, so only a reply is held to what is left. Reminders and escalations change nothing.
+    if (ev.type === "reply" && !isDone(before)) {
+      const canChangeFee = ev.label.intent !== "decline" && ev.label.intent !== "auto_reply" && !ev.label.optOut && !ev.label.escalation;
+      if (remaining < needed && canChangeFee) {
+        ev = { type: "reply", label: { ...ev.label, escalation: "budget_exhausted" } }; // nothing left to offer: a person decides
+      } else if (remaining < before.maxFee) {
+        before.maxFee = remaining; // never offer more than what is left
+      }
+    }
+  }
+
+  const { next, actions } = transition(before, ev, { maxExchanges: campaign ? 1000 : deps.maxExchanges, maxReminders: campaign ? 2 : 1, nudge: campaign });
   await db.update(invitations).set(invToSet(next)).where(and(eq(invitations.runId, row.runId), eq(invitations.id, row.id)));
+  if (next.state === "CONFIRMED" && before.state !== "CONFIRMED") {
+    await db.update(invitations).set({ agreedPackage: next.pkg ?? next.wanted }).where(and(eq(invitations.runId, row.runId), eq(invitations.id, row.id)));
+  }
   if (next.state !== before.state) await logEvent(db, row.runId, row.id, "state_changed", { from: before.state, to: next.state, agreedFee: next.agreedFee });
   if (next.doNotContact && !before.doNotContact) await logEvent(db, row.runId, row.id, "opt_out");
   if (ev.type === "timer") await logEvent(db, row.runId, row.id, "timer", { timer: ev.timer });
@@ -112,7 +154,7 @@ export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Eve
   let threadId = row.threadId;
   for (const a of actions) {
     if (a.type === "send") {
-      const r = await sendToCreator(db, deps, { ...row, threadId }, a.template, a.fee, { next, closingSentBefore: before.closingSent });
+      const r = await sendToCreator(db, deps, { ...row, threadId }, a.template, a.fee, { next, closingSentBefore: before.closingSent }, { ack: ev.type === "reply" ? ev.label.ack : null });
       if (r.threadId) threadId = r.threadId;
     } else {
       // The human gets a summary of the whole conversation, rebuilt from what really happened (events), not from a model.

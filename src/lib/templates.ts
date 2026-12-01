@@ -17,6 +17,10 @@ export type CreatorCtx = {
   niche?: string | null;
   platform?: string | null;
   engagementRate?: number | null;
+  /** A friendly line acknowledging the creator's last reply (already checked: no numbers or promises). */
+  ack?: string | null;
+  /** Which drafting style to use. Only the wording changes. */
+  style?: string;
 };
 
 export type Rendered = { subject: string; body: string };
@@ -38,7 +42,7 @@ function detailsBlock(c: CreatorCtx, fee?: number): string {
 }
 
 function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: number; showDetails?: boolean; howToReply?: string }): Rendered {
-  const parts = [`Hi ${firstName(c.creatorName)},`, lines.context];
+  const parts = [`Hi ${firstName(c.creatorName)},`, `${c.ack ? c.ack + " " : ""}${lines.context}`];
   const details = lines.showDetails === false ? "" : detailsBlock(c, lines.fee);
   if (details) parts.push(`Details:\n${details}`);
   parts.push(lines.ask);
@@ -62,37 +66,48 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
     if (fee === undefined) throw new Error(`Template "${template}" needs a fee`);
     return fee;
   };
+  const style = c.style ?? "";
+  const goLive = c.postDeadline ? deadlineText(c.postDeadline) : null;
   switch (template) {
-    case "invite":
-      return compose(c, {
-        context: `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.${whyYou(c)}`,
-        ask: "Would you be up for it?",
-        fee: need(),
-        howToReply: REPLY_HINT,
-      });
-    case "restate_fee":
-      return compose(c, {
-        context: "Thanks for getting back to me! So we're on the same page, here is what we can do.",
-        ask: `We can do ${formatINR(need())} for this collaboration. Does that work for you?`,
-        fee: fee,
-        howToReply: 'Please reply "yes" to confirm that fee and we will lock it in.',
-      });
-    case "counter_max":
-      return compose(c, {
-        context: `Thank you for being upfront about your rate, I really appreciate it.${c.engagementRate ? ` Your ${c.engagementRate}% engagement is a big reason we want to work with you, so we have stretched as far as we can.` : ""}`,
-        ask: `The most we are able to approve for this collaboration is ${formatINR(need())}. Would that work for you?`,
-        fee: fee,
-        howToReply: 'Please reply "yes" if you are happy with that.',
-      });
+    case "invite": {
+      const fit = whyYou(c);
+      const context =
+        style === "short"
+          ? `I'm Meera from Glowleaf. Would you be up for ${c.campaign ?? "a collaboration"}?`
+          : style === "value"
+            ? `I'm Meera from Glowleaf, a skincare brand based in Mumbai.${fit || " We think you would be a great fit."} We'd love to have you on ${c.campaign ?? "our next campaign"}.`
+            : `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.${fit}`;
+      return compose(c, { context, ask: style === "short" ? "The details are below." : "Would you be up for it?", fee: need(), howToReply: REPLY_HINT });
+    }
+    case "restate_fee": {
+      const context =
+        style === "value"
+          ? "Thanks for getting back to me! Your content is a big reason we reached out, so we would love to make this work."
+          : style === "scope"
+            ? "Thanks for getting back to me! We are happy to talk about what is included too, so we can find something that works for you."
+            : "Thanks for getting back to me! So we're on the same page, here is what we can do.";
+      return compose(c, { context, ask: `We can do ${formatINR(need())} for this collaboration. Does that work for you?`, fee, howToReply: 'Please reply "yes" to confirm that fee and we will lock it in.' });
+    }
+    case "counter_max": {
+      const base = "Thank you for being upfront about your rate, I really appreciate it.";
+      const context =
+        style === "value"
+          ? `${base}${c.engagementRate ? ` Your ${c.engagementRate}% engagement is a big reason we want to work with you, so we have stretched as far as we can.` : " We really want to work with you, so we have stretched as far as we can."}`
+          : style === "scope"
+            ? `${base} If it helps, we are also open to adjusting what is included to fit your rate.`
+            : `${base}${c.engagementRate ? ` Your ${c.engagementRate}% engagement is a big reason we want to work with you, so we have stretched as far as we can.` : ""}`;
+      const timeline = style === "deadline" && goLive ? ` We are locking in our creators for the ${goLive} launch.` : "";
+      return compose(c, { context: `${context}${timeline}`, ask: `The most we are able to approve for this collaboration is ${formatINR(need())}. Would that work for you?`, fee, howToReply: 'Please reply "yes" if you are happy with that.' });
+    }
     case "clarify":
       return compose(c, {
         context: "I want to make sure I understood your message correctly.",
         ask: `Our offer is ${formatINR(need())}. Could you let us know with a clear yes or no, or tell us the fee you would like to discuss?`,
-        fee: fee,
+        fee,
       });
     case "reminder":
       return compose(c, {
-        context: "Just a gentle reminder about the collaboration I sent over earlier. I know inboxes get busy!",
+        context: style === "deadline" && goLive ? `I wanted to check in as we are finalising our creator line-up for the ${goLive} launch.` : "Just a gentle reminder about the collaboration I sent over earlier. I know inboxes get busy!",
         ask: "Would you be able to let us know if you are interested?",
         fee: need(),
         howToReply: REPLY_HINT,
@@ -130,6 +145,7 @@ const REASON_TEXT: Record<EscalationReason, string> = {
   out_of_brief: "The creator asked for something outside the brief (extra deliverables, a new deadline or a different product).",
   question: "The creator asked a question the system cannot answer.",
   long_negotiation: "The conversation went back and forth several times without settling, so the agent stopped and handed it to you.",
+  budget_exhausted: "The campaign budget that is left is not enough to confirm this creator at the current offer, so the agent stopped and handed it to you.",
 };
 
 /** What the agent did, in plain words, for the human's summary. Facts only: the fee comes from the engine's own record. */

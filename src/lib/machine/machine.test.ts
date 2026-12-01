@@ -287,3 +287,54 @@ describe("cutoff after too many back-and-forth messages", () => {
     expect(i.offeredFee).toBeLessThanOrEqual(16000);
   });
 });
+
+describe("deliverables: doing less lowers the limits", () => {
+  const wanted = { reels: 1, posts: 1, stories: 0 }; // weights 60 + 25 = 85
+  const withPkg = (over: Partial<Inv> = {}) => ({ ...newInvitation(10000, 20000, false, wanted), ...over });
+
+  it("a creator who offers only the reel gets a lower opening fee and a lower maximum", () => {
+    const r = send(withPkg(), { intent: "unclear", fee: null, optOut: false, escalation: null, deliverables: { reels: 1, posts: 0, stories: 0 } });
+    // 60/85 of 10,000 = 7,059 -> 7,100
+    expect(r.next.pkg).toEqual({ reels: 1, posts: 0, stories: 0 });
+    expect(r.next.offeredFee).toBe(7100);
+    expect(r.actions).toEqual([{ type: "send", template: "restate_fee", fee: 7100 }]);
+  });
+
+  it("asking the full-package maximum for just the reel is countered at the scaled maximum", () => {
+    const r = send(withPkg(), { intent: "counter", fee: 20000, optOut: false, escalation: null, deliverables: { reels: 1, posts: 0, stories: 0 } });
+    // scaled max = 60/85 of 20,000 = 14,118 -> 14,100
+    expect(r.actions).toEqual([{ type: "send", template: "counter_max", fee: 14100 }]);
+    expect(r.next.offeredFee).toBeLessThanOrEqual(14100);
+  });
+
+  it("a creator cannot be paid more by offering more than the campaign wants", () => {
+    const r = send(withPkg(), { intent: "unclear", fee: null, optOut: false, escalation: null, deliverables: { reels: 3, posts: 5, stories: 9 } });
+    expect(r.next.pkg).toEqual(wanted); // extras are ignored
+  });
+
+  it("with no deliverables mentioned, everything behaves as before", () => {
+    const r = send(withPkg(), reply("yes"));
+    expect(r.next).toMatchObject({ state: "CONFIRMED", agreedFee: 10000 });
+  });
+});
+
+describe("reminders over days", () => {
+  const t = (i: Inv, o = {}) => transition(i, { type: "timer", timer: "reminder" }, o);
+
+  it("campaign timing allows two reminders in a stretch of silence, then no more", () => {
+    const a = t(inv0(), { maxReminders: 2, nudge: true });
+    expect(sentTemplates(a)).toEqual(["reminder"]);
+    const b = t(a.next, { maxReminders: 2, nudge: true });
+    expect(sentTemplates(b)).toEqual(["reminder"]);
+    expect(t(b.next, { maxReminders: 2, nudge: true }).actions).toEqual([]);
+  });
+
+  it("a creator who went quiet mid-negotiation is nudged; their next reply restarts the count", () => {
+    const talking = send(inv0(), reply("counter", 12000)).next; // we restated 12,000 and wait
+    expect(talking.hasReplied).toBe(true);
+    expect(sentTemplates(t(talking, { maxReminders: 2, nudge: true }))).toEqual(["reminder"]);
+    expect(t(talking, { maxReminders: 2 }).actions).toEqual([]); // demo timing still never nudges after a reply
+    const nudged = t(talking, { maxReminders: 2, nudge: true }).next;
+    expect(send(nudged, reply("counter", 13000)).next.reminderCount).toBe(0);
+  });
+});

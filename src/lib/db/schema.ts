@@ -13,6 +13,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { Package } from "@/lib/machine/package";
 
 /** Master prompt §7. All state lives here; the app is serverless and stateless. */
 
@@ -27,6 +28,18 @@ export const runs = pgTable(
     managerEmails: jsonb("manager_emails").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     hardDeadlineAt: timestamp("hard_deadline_at", { withTimezone: true }),
+    // Campaign settings (null for the plain roster uploads used by the demo timing)
+    campaignName: text("campaign_name"),
+    goLive: text("go_live"),
+    /** Talks must close this long before go-live so creators have time to make and get content approved. */
+    cutoffAt: timestamp("cutoff_at", { withTimezone: true }),
+    totalBudget: integer("total_budget"),
+    maxPerCreator: integer("max_per_creator"),
+    wanted: jsonb("wanted").$type<Package | null>(),
+    /** "demo" = the 2-hour cycle from the course brief. "campaign" = days, ending 4 days before go-live. */
+    timing: text("timing", { enum: ["demo", "campaign"] }).notNull().default("demo"),
+    /** Demo helper: how far this run's clock has been skipped ahead. */
+    clockOffsetMin: integer("clock_offset_min").notNull().default(0),
     /** Claimed under a lock before sending; guarded by summary_sent_at IS NULL so the summary goes out at most once. */
     summaryClaimedAt: timestamp("summary_claimed_at", { withTimezone: true }),
     summarySentAt: timestamp("summary_sent_at", { withTimezone: true }),
@@ -73,6 +86,13 @@ export const invitations = pgTable(
     replyCount: integer("reply_count").notNull().default(0),
     /** Set when a manager reopens an escalated invitation, so its timers restart. */
     reopenedAt: timestamp("reopened_at", { withTimezone: true }),
+    wanted: jsonb("wanted").$type<Package | null>(),
+    /** The deliverables currently being discussed (can shrink if the creator offers less). */
+    pkg: jsonb("pkg").$type<Package | null>(),
+    /** What the creator finally agreed to deliver. */
+    agreedPackage: jsonb("agreed_package").$type<Package | null>(),
+    reminderCount: integer("reminder_count").notNull().default(0),
+    lastOutboundAt: timestamp("last_outbound_at", { withTimezone: true }),
 
     /** Invitations are inserted first and sent by the tick, so a crash can never double-send. */
     inviteSentAt: timestamp("invite_sent_at", { withTimezone: true }),
@@ -99,6 +119,8 @@ export const messages = pgTable(
     providerMessageId: text("provider_message_id"),
     threadId: text("thread_id"),
     classifierJson: jsonb("classifier_json"),
+    /** Which drafting style this outbound email used, for example counter_max:value. Used to learn what works. */
+    tactic: text("tactic"),
     /** Inbound only: null until classified and applied. */
     processedAt: timestamp("processed_at", { withTimezone: true }),
     attempts: integer("attempts").notNull().default(0),

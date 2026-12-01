@@ -12,14 +12,26 @@ and reports back **once**, with every invitation confirmed or clearly accounted 
 - **Live app:** open the Vercel URL (no login). Click **Run simulated campaign** (15 creators, 20 tricky replies) or upload a roster `.xlsx`.
 - **Test API:** `POST /api/run` (see the contract below). It runs a whole campaign on a virtual clock against a fake mailbox, so nothing is really sent.
 
+## Campaigns: how you use it
+1. **Set up the campaign on the dashboard:** name, go-live date, **total budget**, optionally the most to pay one creator, what you want from each creator (reels, static posts, stories), and your email for the summary.
+2. **Upload a very basic sheet:** names and emails are enough. Niche, platform, followers, engagement and a fee column are optional extras. If the sheet has no fees, each creator can get an equal share of the budget at most (or the cap you set), and the first offer is 70% of that.
+3. **The agent takes it from there.** It emails every creator, and **whenever a creator replies it replies back and negotiates**, over days if that is what it takes:
+   - a creator who goes quiet gets a reminder after **1 day**, and another **2 days** later;
+   - talks stay open until **4 days before go-live** (creators need that long to make and get content approved); after that nobody new is confirmed and the summary goes out;
+   - **deliverables are negotiated too.** If a creator offers only the reel, the fee limits scale down to the reel's share (a reel counts for more than a post, a post for more than a story), so doing less can never be paid like doing more;
+   - the **total budget is a hard ceiling**: what is left is the most the next creator can be offered. If nothing is left, a person decides.
+4. **The campaign rundown** shows how many creators were reached, replied and confirmed, how many agreed to the reel, the post and the stories, and how much of the budget is used.
+
+**Learning is about the email replies.** Every email is written in one of a few styles (for example a short opening versus one that leads with why we picked the creator; a straight best offer versus one with the go-live timeline). The agent records which style went out, whether the creator replied, and whether it ended in a deal, then leans toward the styles that work while still trying the others. It also adds one friendly line that acknowledges what the creator said, checked to contain no numbers, prices or promises. This changes only the wording, never a fee, a limit or a rule.
+
 ## It runs by itself
 There is **no approval step**. Upload the Excel file and the agent does everything: reads the sheet, emails every creator at the standard fee, reads each reply,
 negotiates within the approved budget, closes deals and declines, sends reminders, and reports back once. A human is pulled in only for cases the agent should
 not decide alone:
 
 - exclusivity, ad reuse, extra deliverables or a new deadline, or a question it cannot answer;
-- **a negotiation that goes back and forth too long.** After **5 creator replies** without a settled outcome the agent stops (a clear yes or no on the 5th still
-  closes normally). Change it with `MAX_EXCHANGES`.
+- **(demo timing only) a negotiation that goes back and forth too long.** After **5 creator replies** without a settled outcome the agent stops (a clear yes or no on the 5th
+  still closes normally; `MAX_EXCHANGES`). In **campaign timing** there is no cap: the agent keeps replying until the creator agrees or the cutoff.
 
 When it hands over, the manager gets `ESCALATION [INV-xxx]` with **a summary of the whole conversation**: why it was escalated, the budget, how many replies,
 and a numbered timeline of what the agent offered and what the creator said (rebuilt from the saved record, never written by a model). The creator only gets a neutral

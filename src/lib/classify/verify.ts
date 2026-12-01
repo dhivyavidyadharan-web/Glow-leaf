@@ -23,6 +23,20 @@ export function stripQuoted(text: string): string {
   return t.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 4000);
 }
 
+const BANNED_ACK = /(guarantee|promise|exclusiv|free|discount|bonus|contract|legal|payment|commit|definitely|for sure)/i;
+
+/** The acknowledgement line goes straight into an email, so it is only used if it is plainly safe. */
+export function cleanAck(s: string | null | undefined): string | null {
+  const t = (s ?? "").replace(/\s+/g, " ").trim();
+  if (!t || t.length > 160) return null;
+  if (/[0-9₹$%]/.test(t) || /\b(rs|inr|rupees?|lakh|k)\b/i.test(t)) return null; // no numbers or prices
+  if (BANNED_ACK.test(t)) return null;
+  if (/[<>{}\[\]@]/.test(t)) return null;
+  return /[.!]$/.test(t) ? t : t + ".";
+}
+
+const MENTIONS_DELIVERABLE = /\b(reels?|posts?|stor(?:y|ies)|carousels?|videos?)\b/i;
+
 export function verifyLabel(raw: ClassifierOutput, replyText: string): ReplyLabel {
   let intent = raw.intent;
   let fee = raw.fee;
@@ -45,5 +59,7 @@ export function verifyLabel(raw: ClassifierOutput, replyText: string): ReplyLabe
     fee = null;
   }
   if (intent === "auto_reply") fee = null;
-  return { intent, fee, optOut, escalation };
+  const d = raw.deliverables;
+  const deliverables = d && MENTIONS_DELIVERABLE.test(replyText) ? { reels: Math.max(0, Math.floor(d.reels || 0)), posts: Math.max(0, Math.floor(d.posts || 0)), stories: Math.max(0, Math.floor(d.stories || 0)) } : null;
+  return { intent, fee, optOut, escalation, deliverables: deliverables && (deliverables.reels || deliverables.posts || deliverables.stories) ? deliverables : null, ack: cleanAck(raw.ack) };
 }

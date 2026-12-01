@@ -9,7 +9,7 @@ import type { ReplyInput } from "@/lib/campaign";
  * and normalises all of them to an .xlsx buffer so the exact same validator runs on every input.
  */
 
-export type RunInput = { buffer: Buffer; replies: ReplyInput[]; hold: boolean } | { error: string; status: 400 | 413 | 415 };
+export type RunInput = { buffer: Buffer; replies: ReplyInput[]; hold: boolean; campaign: Record<string, unknown> | null } | { error: string; status: 400 | 413 | 415 };
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -33,6 +33,8 @@ function normaliseReplies(raw: unknown): ReplyInput[] | null {
   }
   return out;
 }
+
+const campaignOf = (o: Record<string, unknown>): Record<string, unknown> | null => (o.campaign && typeof o.campaign === "object" && !Array.isArray(o.campaign) ? (o.campaign as Record<string, unknown>) : null);
 
 async function sheetBuffer(creators: unknown[], invitations: unknown[]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -65,7 +67,13 @@ export async function readRunInput(req: Request): Promise<RunInput> {
       }
       if (replies === null) return { error: '"replies" must be a JSON list of { inviteId, text }.', status: 400 };
       const holdField = form.get("hold");
-      return { buffer: Buffer.from(await file.arrayBuffer()), replies, hold: holdField === "true" || holdField === "1" };
+      const campaign: Record<string, unknown> = {};
+      for (const k of ["campaign_name", "go_live", "budget", "max_per_creator", "reels", "posts", "stories", "manager_email"]) {
+        const v = form.get(k);
+        if (typeof v === "string" && v.trim() !== "") campaign[k] = v;
+      }
+      const hasCampaign = campaign.go_live !== undefined || campaign.budget !== undefined;
+      return { buffer: Buffer.from(await file.arrayBuffer()), replies, hold: holdField === "true" || holdField === "1", campaign: hasCampaign ? campaign : null };
     }
 
     const text = await req.text();
@@ -85,11 +93,12 @@ export async function readRunInput(req: Request): Promise<RunInput> {
     const b64 = pick(o, "file", "xlsx", "fileBase64", "file_base64", "roster");
     if (typeof b64 === "string") {
       const buf = Buffer.from(b64.replace(/^data:[^,]*,/, ""), "base64");
-      return { buffer: buf, replies, hold: o.hold === true };
+      return { buffer: buf, replies, hold: o.hold === true, campaign: campaignOf(o) };
     }
     const creators = pick(o, "creators", "Creators");
     const invitations = pick(o, "invitations", "Invitations");
-    if (Array.isArray(creators) && Array.isArray(invitations)) return { buffer: await sheetBuffer(creators, invitations), replies, hold: o.hold === true };
+    const campaign = campaignOf(o);
+    if (Array.isArray(creators) && (Array.isArray(invitations) || campaign)) return { buffer: await sheetBuffer(creators, Array.isArray(invitations) ? invitations : []), replies, hold: o.hold === true, campaign };
     return { error: 'Send { "creators": [...], "invitations": [...] } or a base64 .xlsx in "file".', status: 400 };
   } catch {
     return { error: "The request could not be read.", status: 400 };

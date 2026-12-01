@@ -4,6 +4,8 @@ import { getDeps } from "@/lib/live/deps";
 import { err, failure, json } from "@/lib/live/http";
 import { createRun, fileHash, findRecentRun, rejectRun } from "@/lib/live/runs";
 import { runTick } from "@/lib/live/tick";
+import { parseBasicRoster } from "@/lib/roster/basic";
+import { parseCampaignSettings, type CampaignSettings } from "@/lib/roster/campaign";
 import { parseRoster } from "@/lib/roster/parse";
 
 export const maxDuration = 60;
@@ -20,7 +22,14 @@ export async function POST(req: Request) {
 
     const db = getDb();
     const deps = getDeps();
-    const hash = fileHash(input.buffer);
+    // Campaign mode: the manager described the campaign in the dashboard and the sheet only needs names and emails.
+    let settings: CampaignSettings | null = null;
+    if (input.campaign) {
+      const s = parseCampaignSettings(input.campaign, deps.now());
+      if (!s.ok) return json({ ok: false, errors: s.errors, emails: [] }, 422);
+      settings = s.settings;
+    }
+    const hash = fileHash(Buffer.concat([input.buffer, Buffer.from(JSON.stringify(input.campaign ?? {}))]));
 
     const existing = await findRecentRun(db, hash, deps.now());
     if (existing) {
@@ -28,13 +37,13 @@ export async function POST(req: Request) {
       return json({ ok: true, runId: existing.id, duplicate: true, status: existing.status });
     }
 
-    const parsed = await parseRoster(input.buffer);
+    const parsed = settings ? await parseBasicRoster(input.buffer, settings) : await parseRoster(input.buffer);
     if (!parsed.ok) {
       const runId = await rejectRun(db, deps, { errors: parsed.errors, managerEmails: parsed.managerEmails, filename: "upload.xlsx", hash });
       return json({ ok: false, runId, errors: parsed.errors, emails: [] }, 422);
     }
 
-    const runId = await createRun(db, deps, { ...parsed, filename: "upload.xlsx", hash, hold: input.hold });
+    const runId = await createRun(db, deps, { ...parsed, filename: "upload.xlsx", hash, hold: input.hold, settings: settings ?? undefined });
     // With hold, the manager reviews the email drafts first and nothing is sent until they approve.
     if (input.hold) return json({ ok: true, runId, status: "DRAFT", invitations: parsed.invitations.length });
     const tick = await runTick(db, deps, { runId });

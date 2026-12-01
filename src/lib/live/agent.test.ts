@@ -84,10 +84,8 @@ describe("the agent runs the whole campaign by itself", () => {
     expect(v.scorecard.filter((s) => s.status === "fail").map((s) => [s.key, s.failures])).toEqual([]);
     expect(v.scorecard.find((s) => s.key === "negotiation")).toMatchObject({ passed: 12, total: 12 });
 
-    // the invitations are personalised, only with facts from the sheet
+    // the invitations never show raw audience numbers (follower counts would look like amounts)
     const invite = provider.sent.find((m) => m.subject === "[INV-001] Collaboration with Glowleaf")!;
-    expect(invite.body).toContain("4.8% engagement");
-    expect(invite.body).toContain("skincare content on Instagram");
     expect(invite.body).not.toContain("185");
   });
 

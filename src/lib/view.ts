@@ -43,7 +43,24 @@ export type CreatorView = {
 
 export type Check = { key: string; title: string; plain: string; status: "pass" | "fail" | "info"; passed: number; total: number; problems: string[]; facts: string[] };
 
+export type CampaignInfo = {
+  name: string | null;
+  goLive: string | null;
+  totalBudget: number | null;
+  committed: number;
+  remaining: number | null;
+  avgFee: number | null;
+  daysToGoLive: number | null;
+  daysToCutoff: number | null;
+  wanted: { reels: number; posts: number; stories: number } | null;
+  reachedOut: number;
+  replied: number;
+  confirmed: number;
+  agreed: { reel: number; post: number; story: number };
+};
+
 export type CampaignView = {
+  campaign: CampaignInfo | null;
   source: "live" | "quick";
   id: string;
   status: "DRAFT" | "ACTIVE" | "COMPLETED" | "REJECTED";
@@ -89,8 +106,8 @@ export function daysUntil(iso: string | null, today = new Date()): number | null
   return Math.round((target - now) / 86_400_000);
 }
 
-/** The creator needs about 4 days to make the content and get it approved, so talks must close that long before going live. */
-export const LEAD_TIME_DAYS = 4;
+import { LEAD_TIME_DAYS } from "@/lib/constants";
+export { LEAD_TIME_DAYS };
 
 type LiveInv = {
   id: string;
@@ -127,6 +144,7 @@ function stageOf(state: string, hasReplied: boolean): Stage {
 const SAFETY_TEXT = (r: string) => (r.length > 140 ? r.slice(0, 137) + "…" : r);
 
 export function fromLive(j: {
+  campaign?: CampaignInfo | null;
   run: { id: string; status: CampaignView["status"]; errors: { code?: string; message: string }[]; summarySentAt: string | null };
   summary: string | null;
   scorecard: { key: string; status: "pass" | "fail" | "info"; passed: number; total: number; failures: string[]; facts: string[] }[];
@@ -187,6 +205,7 @@ export function fromLive(j: {
   const rej = j.runMessages.find((m) => m.kind === "upload_rejected");
   for (const m of j.runMessages) if (m.kind) emailsSent++;
   return {
+    campaign: j.campaign ?? null,
     source: "live",
     id: j.run.id,
     status: j.run.status,
@@ -261,6 +280,7 @@ export function fromQuick(r: QuickResult, meta: Record<string, { email?: string;
     };
   });
   return {
+    campaign: null,
     source: "quick",
     id: "quick",
     status: "COMPLETED",
@@ -278,14 +298,16 @@ export function fromQuick(r: QuickResult, meta: Record<string, { email?: string;
   };
 }
 
-export type Stats = { invited: number; replied: number; confirmed: number; needs: number; spent: number; ceiling: number; saved: number; replyRate: number };
+export type Stats = { invited: number; replied: number; confirmed: number; needs: number; spent: number; ceiling: number; saved: number; budgetLeft: number | null; replyRate: number };
 
 export function statsOf(c: CampaignView): Stats {
   const total = c.creators.length;
   const replied = c.creators.filter((x) => x.replies > 0 || ["confirmed", "declined", "needs", "talking"].includes(x.stage)).length;
   const confirmed = c.creators.filter((x) => x.stage === "confirmed");
-  const spent = confirmed.reduce((a, x) => a + (x.agreed ?? 0), 0);
-  const ceiling = confirmed.reduce((a, x) => a + x.maxFee, 0);
+  const k = c.campaign;
+  // A campaign has one total budget. A plain upload compares each deal with that creator's own maximum.
+  const spent = k ? k.committed : confirmed.reduce((a, x) => a + (x.agreed ?? 0), 0);
+  const ceiling = k && k.totalBudget ? k.totalBudget : confirmed.reduce((a, x) => a + x.maxFee, 0);
   return {
     invited: total,
     replied,
@@ -294,6 +316,7 @@ export function statsOf(c: CampaignView): Stats {
     spent,
     ceiling,
     saved: Math.max(0, ceiling - spent),
+    budgetLeft: k && k.totalBudget ? Math.max(0, k.totalBudget - k.committed) : null,
     replyRate: total ? Math.round((replied / total) * 100) : 0,
   };
 }

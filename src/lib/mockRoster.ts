@@ -48,3 +48,12 @@ export function mockInvitations() {
 }
 
 export const buildMock = () => ({ creators: mockCreators(), invitations: mockInvitations() });
+
+/** The sample campaign for the dashboard: a very basic sheet (names, emails, a few optional extras) and the campaign set up on screen. */
+export function sampleCampaign(today = new Date()) {
+  const goLive = new Date(today.getTime() + 10 * 86_400_000).toISOString().slice(0, 10);
+  return {
+    creators: mockCreators().map(({ name, email, niche, platform, followers, engagement_rate }) => ({ name, email, niche, platform, followers, engagement_rate })),
+    campaign: { name: "Monsoon Glow Serum launch", go_live: goLive, budget: 150000, reels: 1, posts: 1, stories: 0, manager_email: MOCK_MANAGER },
+  };
+}

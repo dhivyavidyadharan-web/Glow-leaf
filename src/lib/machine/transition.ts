@@ -1,20 +1,34 @@
+import { clampPkg, samePkg, scaledLimits } from "./package";
 import { type Action, type Event, type Inv, DEFAULT_MAX_EXCHANGES, isTerminal } from "./types";
 
 /**
  * (invitation, event) -> { next, actions }. Pure and deterministic.
- * Precedence: R12 opt-out, R8/R9 escalation, R4 fee cap, R7 clear yes, then R3 / R10 / R11.
+ * Precedence: opt-out, escalation, fee cap, a clear yes, then counter / clarify / reminders.
  */
 export class FeeCapError extends Error {}
+
+export type TransitionOpts = {
+  /** Creator replies after which an unresolved negotiation goes to a human. */
+  maxExchanges?: number;
+  /** How many reminders may be sent in one stretch of silence (1 in the demo timing, 2 in campaign timing). */
+  maxReminders?: number;
+  /** Campaign timing: also nudge a creator who went quiet in the middle of a negotiation. */
+  nudge?: boolean;
+};
+
+/** The opening offer and approved maximum for the deliverables currently being discussed. */
+export const limitsOf = (inv: Inv) => scaledLimits(inv, inv.pkg, inv.wanted);
 
 function assertSafe(next: Inv, actions: Action[]): void {
   const fees = [next.offeredFee, next.agreedFee, next.lastStatedFee, ...actions.map((a) => (a.type === "send" ? a.fee : undefined))];
   for (const f of fees) {
     if (f !== null && f !== undefined && f > next.maxFee) throw new FeeCapError(`Fee ${f} is above max_fee ${next.maxFee}`);
   }
-  if (next.offeredFee < next.standardFee) throw new FeeCapError(`Offer ${next.offeredFee} is below standard_fee ${next.standardFee}`);
+  const lim = limitsOf(next);
+  if (next.offeredFee < lim.std) throw new FeeCapError(`Offer ${next.offeredFee} is below the standard fee ${lim.std}`);
 }
 
-export function transition(inv: Inv, ev: Event, opts: { maxExchanges?: number } = {}): { next: Inv; actions: Action[] } {
+export function transition(inv: Inv, ev: Event, opts: TransitionOpts = {}): { next: Inv; actions: Action[] } {
   const next: Inv = { ...inv };
   const actions: Action[] = [];
   const done = () => {
@@ -26,8 +40,12 @@ export function transition(inv: Inv, ev: Event, opts: { maxExchanges?: number } 
   if (ev.type === "timer") {
     if (isTerminal(inv.state)) return done();
     if (ev.timer === "reminder") {
-      if (inv.state === "PENDING" && !inv.hasReplied && !inv.reminderSent && !inv.doNotContact) {
+      const maxReminders = opts.maxReminders ?? 1;
+      const inTalks = inv.state === "PENDING" || (!!opts.nudge && inv.state === "CLARIFYING");
+      const allowed = inTalks && (opts.nudge || !inv.hasReplied) && inv.reminderCount < maxReminders && !inv.doNotContact;
+      if (allowed) {
         next.reminderSent = true;
+        next.reminderCount = inv.reminderCount + 1;
         next.lastStatedFee = inv.offeredFee;
         actions.push({ type: "send", template: "reminder", fee: inv.offeredFee });
       }
@@ -57,6 +75,7 @@ export function transition(inv: Inv, ev: Event, opts: { maxExchanges?: number } 
   if (l.intent === "auto_reply") return done(); // out-of-office: not a real reply, timers keep running
   next.hasReplied = true;
   next.replyCount = inv.replyCount + 1;
+  next.reminderCount = 0; // they spoke, so the silence counter starts over
 
   // R8 / R9: exclusivity, ad reuse, other out-of-brief asks -> human. Overrides a simultaneous fee ask.
   if (l.escalation) {
@@ -92,48 +111,65 @@ export function transition(inv: Inv, ev: Event, opts: { maxExchanges?: number } 
     actions.push({ type: "send", template: "restate_fee", fee });
   };
   const unclear = () => {
-    if (inv.clarifyUsed) return decline(); // R10: still unclear = treated as a no
+    if (inv.clarifyUsed) return decline(); // still unclear = treated as a no
     next.state = "CLARIFYING";
     next.clarifyUsed = true;
     next.lastStatedFee = inv.offeredFee;
     actions.push({ type: "send", template: "clarify", fee: inv.offeredFee });
   };
 
-  /** The creator asks for `ask` rupees. */
+  // The creator says what they will (or will not) deliver. Doing less than the campaign wants lowers the fee limits to match.
+  let lim = limitsOf(next);
+  let scopeChanged = false;
+  if (l.deliverables && inv.wanted) {
+    const np = clampPkg(l.deliverables, inv.wanted);
+    if (np && !samePkg(np, inv.pkg)) {
+      next.pkg = np;
+      lim = limitsOf(next);
+      scopeChanged = true;
+      next.lastStatedFee = null; // the fee we stated was for different deliverables
+      next.offeredFee = lim.std;
+    }
+  }
+
+  /** The creator asks for `ask` rupees for the deliverables being discussed. */
   const handleAsk = (ask: number) => {
-    if (ask === inv.lastStatedFee) return confirm(ask); // R6: accepting the fee on the table is a yes
-    if (ask > inv.maxFee) {
-      // R3: one counter at exactly max_fee, then a polite no.
-      if (inv.counterUsed) return decline();
+    if (ask === next.lastStatedFee && !scopeChanged) return confirm(ask); // accepting the fee on the table is a yes
+    if (ask > lim.max) {
+      // One counter at exactly the approved maximum for these deliverables, then a polite no.
+      if (inv.counterUsed && !scopeChanged) return decline();
       next.state = "PENDING";
       next.counterUsed = true;
-      next.offeredFee = inv.maxFee;
-      next.lastStatedFee = inv.maxFee;
-      actions.push({ type: "send", template: "counter_max", fee: inv.maxFee });
+      next.offeredFee = lim.max;
+      next.lastStatedFee = lim.max;
+      actions.push({ type: "send", template: "counter_max", fee: lim.max });
       return;
     }
-    if (ask <= inv.standardFee) return restate(inv.standardFee); // R5: never below standard, never negotiate downward
-    return restate(ask); // R2: within max -> restate and wait for a clear yes
+    if (ask <= lim.std) return restate(lim.std); // never below standard, never negotiate downward
+    return restate(ask); // within the limit: restate and wait for a clear yes
   };
 
-  // Remember where this turn started, so the cutoff below can undo this turn's negotiation step.
   const snapshot = { ...next };
 
-  switch (l.intent) {
-    case "decline":
-      decline();
-      break;
-    case "yes":
-      if (l.fee !== null && l.fee !== inv.lastStatedFee) handleAsk(l.fee); // "yes, but 15k" is a counter
-      else if (inv.lastStatedFee === null) restate(inv.offeredFee); // "sounds good" with no single fee stated
-      else confirm(inv.lastStatedFee); // R7
-      break;
-    case "counter":
-      if (l.fee === null) unclear();
-      else handleAsk(l.fee);
-      break;
-    default:
-      unclear();
+  if (scopeChanged && l.fee === null && l.intent !== "decline") {
+    restate(lim.std); // they proposed different deliverables without a price: confirm the fee for that scope
+  } else {
+    switch (l.intent) {
+      case "decline":
+        decline();
+        break;
+      case "yes":
+        if (l.fee !== null && l.fee !== next.lastStatedFee) handleAsk(l.fee); // "yes, but 15k" is a counter
+        else if (next.lastStatedFee === null) restate(next.offeredFee); // "sounds good" with no single fee stated
+        else confirm(next.lastStatedFee);
+        break;
+      case "counter":
+        if (l.fee === null) unclear();
+        else handleAsk(l.fee);
+        break;
+      default:
+        unclear();
+    }
   }
 
   // Cutoff: after N creator replies and still no settled outcome, the agent stops and a human takes over

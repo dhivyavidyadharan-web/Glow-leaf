@@ -2,11 +2,12 @@ import { and, asc, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { invitations, messages, runs, type InvitationRow } from "@/lib/db/schema";
 import { ClassifierUnavailable } from "@/lib/classify";
-import { dueTimerEvent } from "@/lib/machine/timing";
+import { dueCampaignTimer, dueTimerEvent } from "@/lib/machine/timing";
 import { isTerminal, type ReplyLabel } from "@/lib/machine/types";
 import { sendEmail } from "@/lib/mail/send";
 import { buildSummaryLines } from "@/lib/summary";
 import { renderSummary } from "@/lib/templates";
+import { getTacticStats } from "@/lib/learning/tactics";
 import { applyEvent, logEvent, rowToInv, sendToCreator } from "./apply";
 import type { Deps } from "./deps";
 
@@ -22,6 +23,8 @@ const lockRow = (tx: Db, runId: string, id: string) =>
  * ticks cannot double-send.
  */
 export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Promise<TickResult> {
+  // What has worked so far decides how this tick's emails are worded.
+  deps = { ...deps, styleStats: await getTacticStats(db).catch(() => ({})) };
   const result: TickResult = { invitesSent: 0, ingested: 0, repliesProcessed: 0, retriesScheduled: 0, timers: 0, summaries: 0 };
   const runFilter = only?.runId ? eq(runs.id, only.runId) : undefined;
   const activeRuns = () => db.select().from(runs).where(and(eq(runs.status, "ACTIVE"), runFilter));
@@ -113,7 +116,7 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
       }
     }),
   );
-  for (const { messages: msg } of unread) {
+  for (const { messages: msg, runs: runRow } of unread) {
     const label = labels.get(msg.id);
     if (!label) {
       // The classifier is down: never guess. Retry later with backoff.
@@ -128,7 +131,7 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
       const [row] = await lockRow(tx as unknown as Db, msg.runId, msg.invitationId!);
       if (!row) return; // locked by someone else: leave unprocessed, next tick picks it up
       await logEvent(tx as unknown as Db, msg.runId, row.id, "classified", { ...label });
-      await applyEvent(tx as unknown as Db, deps, row, { type: "reply", label }, msg.body);
+      await applyEvent(tx as unknown as Db, deps, row, { type: "reply", label }, msg.body, runRow);
       await tx.update(messages).set({ processedAt: deps.now(), classifierJson: label }).where(eq(messages.id, msg.id));
       result.repliesProcessed++;
     });
@@ -136,27 +139,33 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
 
   // ---- 4. timers ----
   for (const run of await activeRuns()) {
+    // Each run has its own clock, which the demo can skip ahead.
+    const vnow = new Date(deps.now().getTime() + run.clockOffsetMin * 60_000);
+    const campaign = run.timing === "campaign";
+    const minutesToCutoff = run.cutoffAt ? (run.cutoffAt.getTime() - vnow.getTime()) / 60000 : Number.POSITIVE_INFINITY;
     const open = await db.select().from(invitations).where(eq(invitations.runId, run.id));
     for (const inv of open) {
       if (isTerminal(inv.state)) continue;
       // A reopened invitation (a human took over and handed it back) restarts its own clock.
       const since = inv.reopenedAt && inv.reopenedAt > run.createdAt ? inv.reopenedAt : run.createdAt;
-      const elapsed = (deps.now().getTime() - since.getTime()) / 60000;
+      const elapsed = (vnow.getTime() - since.getTime()) / 60000;
+      const silentForMin = inv.lastOutboundAt ? (vnow.getTime() - inv.lastOutboundAt.getTime()) / 60000 : 0;
+      const dueNow = (i: InvitationRow) => (campaign ? dueCampaignTimer(rowToInv(i), { silentForMin, minutesToCutoff }) : dueTimerEvent(rowToInv(i), elapsed, deps.timers));
       const unreadReplies = await db
         .select({ id: messages.id })
         .from(messages)
         .where(and(eq(messages.runId, run.id), eq(messages.invitationId, inv.id), eq(messages.direction, "in"), isNull(messages.processedAt)))
         .limit(1);
-      // Unread replies hold an invitation's timers until the hard deadline.
-      if (unreadReplies.length && elapsed < deps.timers.hardDeadlineMin) continue;
-      const due = dueTimerEvent(rowToInv(inv), elapsed, deps.timers);
+      // Unread replies hold an invitation's timers until the deadline.
+      const pastDeadline = campaign ? minutesToCutoff <= 0 : elapsed >= deps.timers.hardDeadlineMin;
+      if (unreadReplies.length && !pastDeadline) continue;
+      const due = dueNow(inv);
       if (!due || (!inv.inviteSentAt && due !== "force_close")) continue;
       await db.transaction(async (tx) => {
         const [row] = await lockRow(tx as unknown as Db, inv.runId, inv.id);
         if (!row || isTerminal(row.state)) return;
-        const again = dueTimerEvent(rowToInv(row), elapsed, deps.timers); // idempotent: re-check under the lock
-        if (again !== due) return;
-        await applyEvent(tx as unknown as Db, deps, row, { type: "timer", timer: due });
+        if (dueNow(row) !== due) return; // idempotent: re-check under the lock
+        await applyEvent(tx as unknown as Db, deps, row, { type: "timer", timer: due }, "", run);
         result.timers++;
       });
     }

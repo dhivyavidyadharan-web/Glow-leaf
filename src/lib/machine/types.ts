@@ -1,3 +1,5 @@
+import type { Package } from "./package";
+
 /** Pure state-machine types (master prompt §7). No DB, no network, no clock. */
 
 export type State = "PENDING" | "CLARIFYING" | "CONFIRMED" | "DECLINED" | "NO_RESPONSE" | "ESCALATED";
@@ -25,9 +27,14 @@ export type Inv = {
   hasReplied: boolean;
   /** How many real creator replies have been handled (auto-replies do not count). */
   replyCount: number;
+  /** The deliverables the campaign wants, and the ones currently being discussed (a creator may agree to only some). */
+  wanted: Package | null;
+  pkg: Package | null;
+  /** Reminders sent during the current stretch of silence. */
+  reminderCount: number;
 };
 
-export type EscalationReason = "exclusivity" | "ad_reuse" | "out_of_brief" | "question" | "long_negotiation";
+export type EscalationReason = "exclusivity" | "ad_reuse" | "out_of_brief" | "question" | "long_negotiation" | "budget_exhausted";
 
 /** After this many creator replies without a settled outcome, the agent stops and a human takes over. */
 export const DEFAULT_MAX_EXCHANGES = 5;
@@ -39,6 +46,10 @@ export type ReplyLabel = {
   fee: number | null;
   optOut: boolean;
   escalation: EscalationReason | null;
+  /** What the creator says they will deliver, if they said. */
+  deliverables?: Package | null;
+  /** One friendly sentence acknowledging what they said, checked to contain no numbers or promises. */
+  ack?: string | null;
 };
 
 export type TimerEvent = "reminder" | "no_response" | "force_close";
@@ -64,7 +75,7 @@ export const DEFAULT_TIMERS: TimerConfig = {
 };
 
 /** R1: the initial offer is exactly the standard fee, and that fee is the one stated in the invite. */
-export function newInvitation(standardFee: number, maxFee: number, doNotContact = false): Inv {
+export function newInvitation(standardFee: number, maxFee: number, doNotContact = false, wanted: Package | null = null): Inv {
   return {
     state: "PENDING",
     standardFee,
@@ -80,5 +91,8 @@ export function newInvitation(standardFee: number, maxFee: number, doNotContact 
     closingSent: false,
     hasReplied: false,
     replyCount: 0,
+    wanted,
+    pkg: wanted,
+    reminderCount: 0,
   };
 }

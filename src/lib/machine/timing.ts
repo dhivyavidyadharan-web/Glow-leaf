@@ -1,3 +1,4 @@
+import { REMINDER_GAPS_MIN } from "@/lib/constants";
 import { type Inv, type TimerConfig, type TimerEvent, DEFAULT_TIMERS, isTerminal } from "./types";
 
 export function timerConfigFromEnv(env: Record<string, string | undefined> = process.env): TimerConfig {
@@ -24,5 +25,18 @@ export function dueTimerEvent(inv: Inv, elapsedMin: number, cfg: TimerConfig = D
   const silent = inv.state === "PENDING" && !inv.hasReplied;
   if (silent && inv.reminderSent && elapsedMin >= cfg.noResponseAfterMin) return "no_response";
   if (silent && !inv.reminderSent && elapsedMin >= cfg.reminderAfterMin) return "reminder";
+  return null;
+}
+
+/**
+ * Campaign timing (days, not minutes). A creator who goes quiet gets a reminder after 1 day of silence and another after 2 more days.
+ * Talks stay open, whoever is waiting, until the cutoff (4 days before go-live). After that, nobody new can be confirmed.
+ * Whenever the creator replies the agent answers straight away; that is handled by the reply path, not by a timer.
+ */
+export function dueCampaignTimer(inv: Inv, ctx: { silentForMin: number; minutesToCutoff: number }): TimerEvent | null {
+  if (isTerminal(inv.state)) return null;
+  if (ctx.minutesToCutoff <= 0) return "force_close";
+  const gap = REMINDER_GAPS_MIN[inv.reminderCount];
+  if (gap !== undefined && ctx.silentForMin >= gap && (inv.state === "PENDING" || inv.state === "CLARIFYING")) return "reminder";
   return null;
 }

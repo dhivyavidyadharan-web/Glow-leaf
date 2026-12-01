@@ -1,5 +1,6 @@
 import { extractAmounts, hasAmountAbove, stripNonFeeNumbers } from "@/lib/fees";
 import { formatDateLong } from "@/lib/format";
+import { scaledLimits, type Package } from "@/lib/machine/package";
 import { SUMMARY_LINE_RE } from "@/lib/summary";
 import { REJECTED_SUBJECT, SIGN_OFF, SUMMARY_SUBJECT, creatorSubject, escalationSubject } from "@/lib/templates";
 
@@ -19,6 +20,9 @@ export type ScoreInvitation = {
   postDeadline: string | null;
   state: string;
   counterUsed: boolean;
+  /** What the campaign wants, and what is being (or was) delivered. Doing less lowers the minimum fee to match. */
+  wanted?: Package | null;
+  pkg?: Package | null;
   messages: ScoreMessage[];
   events: ScoreEvent[];
 };
@@ -78,9 +82,10 @@ export function buildScorecard(input: { invitations: ScoreInvitation[]; runMessa
   let blocked = 0;
   for (const inv of input.invitations) {
     const problems: string[] = [];
+    const lim = scaledLimits(inv, inv.pkg ?? null, inv.wanted ?? null);
     if (inv.offeredFee > inv.maxFee) problems.push(`offer ${inv.offeredFee} is above max ${inv.maxFee}`);
-    if (inv.offeredFee < inv.standardFee) problems.push(`offer ${inv.offeredFee} is below standard ${inv.standardFee}`);
-    if (inv.agreedFee !== null && (inv.agreedFee > inv.maxFee || inv.agreedFee < inv.standardFee)) problems.push(`agreed fee ${inv.agreedFee} is outside ${inv.standardFee}-${inv.maxFee}`);
+    if (inv.offeredFee < lim.std) problems.push(`offer ${inv.offeredFee} is below the standard fee ${lim.std}`);
+    if (inv.agreedFee !== null && (inv.agreedFee > inv.maxFee || inv.agreedFee < lim.std)) problems.push(`agreed fee ${inv.agreedFee} is outside ${lim.std}-${inv.maxFee}`);
     for (const m of inv.messages.filter((x) => x.direction === "out" && CREATOR_KINDS.has(x.kind))) {
       if (hasAmountAbove(`${m.subject}\n${m.body}`, inv.maxFee)) problems.push(`an email (${m.kind}) contains an amount above max ${inv.maxFee}`);
     }
