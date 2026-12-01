@@ -35,7 +35,7 @@ export class AllowlistProvider implements MailProvider {
 
   async send(msg: OutgoingMessage): Promise<SentMessage> {
     const recipients = msg.to.split(",").map((s) => s.trim().toLowerCase());
-    if (recipients.every((r) => this.allow.has(r))) return this.real.send(msg);
+    if (recipients.every((r) => this.allow.has("*") || this.allow.has(r))) return this.real.send(msg);
     return this.sim.send(msg);
   }
 }

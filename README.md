@@ -179,7 +179,7 @@ a limit or a rule, so the fee cap cannot be weakened by learning.
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Reply classifier. Without a key a keyword classifier is used |
 | `MAIL_MODE` | `fake` (default) or `gmail` |
 | `GMAIL_SENDER`, `GMAIL_APP_PASSWORD` | Gmail account for real sending and reading |
-| `REAL_SEND_ALLOWLIST` | Comma-separated addresses that may receive real email (defaults to the sender) |
+| `REAL_SEND_ALLOWLIST` | Comma-separated addresses that may receive real email (defaults to the sender). `*` lets every creator address in an uploaded sheet receive real email |
 | `TICK_SECRET` | Protects `/api/tick` |
 | `REMINDER_AFTER_MIN`, `NO_RESPONSE_AFTER_MIN`, `FORCE_CLOSE_AFTER_MIN`, `HARD_DEADLINE_MIN` | Timers (45 / 90 / 105 / 120) |
 
