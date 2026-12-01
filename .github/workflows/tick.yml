@@ -1,0 +1,20 @@
+name: tick
+
+# Calls the app every 5 minutes: sends pending invitations, reads replies, applies timers, sends the summary.
+# Needs two repository secrets: APP_URL (e.g. https://glowleaf-d7-bfc5.vercel.app) and TICK_SECRET.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: POST /api/tick
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          TICK_SECRET: ${{ secrets.TICK_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$TICK_SECRET" ]; then echo "APP_URL and TICK_SECRET secrets are not set"; exit 1; fi
+          curl -fsS --max-time 55 -X POST "$APP_URL/api/tick" -H "x-tick-secret: $TICK_SECRET"

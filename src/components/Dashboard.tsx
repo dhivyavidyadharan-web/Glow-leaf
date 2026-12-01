@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Insights from "@/components/Insights";
+import LiveRun from "@/components/LiveRun";
 
 type Email = { to: string; subject: string; body: string; kind: string; inviteId: string | null; audience: string; atMinute: number };
 type Ev = { atMinute: number; inviteId: string | null; type: string; detail?: Record<string, unknown> };
@@ -30,6 +32,7 @@ export default function Dashboard() {
   const [result, setResult] = useState<Result | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [tab, setTab] = useState<"demo" | "live" | "insights">("demo");
 
   async function handle(res: Response) {
     const json = await res.json().catch(() => null);
@@ -79,6 +82,18 @@ export default function Dashboard() {
         </p>
       </header>
 
+      <nav className="mb-6 flex gap-2 border-b border-neutral-200 text-sm">
+        {([["demo", "Simulated demo"], ["live", "Live run"], ["insights", "Insights"]] as const).map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-2 ${tab === k ? "border-[#2f7d4f] font-medium text-[#2f7d4f]" : "border-transparent text-neutral-600"}`}>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "live" && <LiveRun />}
+      {tab === "insights" && <Insights />}
+      {tab === "demo" && (
+      <>
       <section className="mb-6 grid gap-4 sm:grid-cols-2">
         <div className="rounded-lg border border-neutral-200 p-4">
           <h2 className="font-medium">Try it</h2>
@@ -141,6 +156,8 @@ export default function Dashboard() {
             ))}
           </section>
         </>
+      )}
+      </>
       )}
     </main>
   );

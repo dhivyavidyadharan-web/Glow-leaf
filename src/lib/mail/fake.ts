@@ -1,13 +1,15 @@
+import { randomUUID } from "node:crypto";
 import type { MailProvider, OutgoingMessage, SentMessage } from "./MailProvider";
 
-/** In-memory mailbox: nothing leaves the process. Used by /api/run, the dashboard demo and tests. */
+/**
+ * In-memory mailbox: nothing leaves the process. Used by /api/run, the demo, tests, and as the "simulated" path of the live flow.
+ * Ids are globally unique, because the database stores them under a UNIQUE constraint and a new provider is built per request.
+ */
 export class FakeMailProvider implements MailProvider {
   readonly sent: (OutgoingMessage & SentMessage)[] = [];
-  private n = 0;
 
   async send(msg: OutgoingMessage): Promise<SentMessage> {
-    this.n += 1;
-    const out = { id: `fake-${this.n}`, threadId: msg.threadId ?? `thread-${this.n}` };
+    const out = { id: `<fake-${randomUUID()}@glowleaf.local>`, threadId: msg.threadId ?? `<thread-${randomUUID()}@glowleaf.local>` };
     this.sent.push({ ...msg, ...out });
     return out;
   }

@@ -105,6 +105,45 @@ Example 422 error: `{ "code": "UNKNOWN_CREATOR", "sheet": "Invitations", "row": 
 
 `GET /api/health` returns `{ ok: true }`. The real grader request format is unconfirmed, so it is isolated in `src/lib/adapters/runInput.ts`.
 
+## Live flow (database-backed)
+The simulated `/api/run` shows the whole campaign in one call. The **live flow** is the same machine, guard and templates running against
+Postgres (Neon), so it survives restarts and many serverless invocations. All state lives in the database.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/upload` | Validate the whole file. Bad file: 422, nothing to creators, one rejection email to the manager. Good file: creates a run and sends the invitations. Same file within a minute returns the existing run |
+| `POST /api/tick` | **Protected** (`x-tick-secret`, constant-time compare; refused if `TICK_SECRET` is unset). Sends pending invites, reads Gmail replies, classifies and processes them, applies timers, sends the summary |
+| `GET /api/runs`, `GET /api/runs/{id}` | List runs; full view of one run (invitations, thread, events, summary) |
+| `POST /api/runs/{id}/reply` | Simulator: inject a creator reply `{ inviteId, text }` |
+| `POST /api/runs/{id}/advance` | Demo helper: fast-forward the run's clock `{ minutes }` then tick |
+| `POST /api/runs/{id}/tick` | "Run tick now" for one run |
+| `GET /api/insights` | Learning loop: patterns across past runs, as advice only |
+
+How the tick stays safe: invitation rows are locked `FOR UPDATE SKIP LOCKED` and every step re-checks its precondition under the lock;
+message ids are `UNIQUE` so a duplicate delivery is processed once; the summary is claimed with a guarded update so it is sent at most once;
+if Gemini is down the reply waits and is retried with backoff (the live tick never guesses); unread replies hold an invitation's timers.
+
+**Real email.** `MAIL_MODE=gmail` sends with Gmail SMTP and reads replies over IMAP (App Password). Because the upload page is public, real mail goes
+**only to addresses in `REAL_SEND_ALLOWLIST`**; every other recipient is recorded but not delivered, so nobody can use this app to email strangers.
+In `MAIL_MODE=fake` (the default) nothing leaves the app and the simulator injects replies.
+
+**Learning loop.** `/api/insights` and the Insights tab show what past runs taught: acceptance rate, how often the counter at the approved max was
+accepted, how often deals closed above standard, common escalation reasons, and suggestions for the manager. It is advice only. It never changes a fee,
+a limit or a rule, so the fee cap cannot be weakened by learning.
+
+## Environment variables
+| Name | Purpose |
+|---|---|
+| `DATABASE_URL` | Neon pooled connection string (live flow) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Reply classifier. Without a key a keyword classifier is used |
+| `MAIL_MODE` | `fake` (default) or `gmail` |
+| `GMAIL_SENDER`, `GMAIL_APP_PASSWORD` | Gmail account for real sending and reading |
+| `REAL_SEND_ALLOWLIST` | Comma-separated addresses that may receive real email (defaults to the sender) |
+| `TICK_SECRET` | Protects `/api/tick` |
+| `REMINDER_AFTER_MIN`, `NO_RESPONSE_AFTER_MIN`, `FORCE_CLOSE_AFTER_MIN`, `HARD_DEADLINE_MIN` | Timers (45 / 90 / 105 / 120) |
+
+GitHub Actions: `tick.yml` calls `/api/tick` every 5 minutes (secrets `APP_URL`, `TICK_SECRET`); `ci.yml` runs typecheck, tests and build.
+
 ## Run locally
 ```
 npm install
@@ -114,7 +153,7 @@ npm run dev                    # http://localhost:3000
 
 ## Tests
 ```
-npm test           # 96 tests: rules R1-R12, timers, roster validation, fees, guard, classifier, 15-creator end-to-end campaign
+npm test           # rules R1-R12, timers, roster validation, fees, guard, classifier, 15-creator campaign, and the live tick on a real in-process Postgres (PGlite) running the generated migration
 npm run typecheck
 npm run lint
 npx tsx scripts/gemini-smoke.mts   # live check of the Gemini classifier (needs a key)
@@ -132,7 +171,7 @@ npx tsx scripts/gemini-smoke.mts   # live check of the Gemini classifier (needs 
 
 ## Mail transport
 Real email uses a Gmail App Password (SMTP to send, IMAP to read replies) behind a `MailProvider` interface (`src/lib/mail/`).
-`/api/run` and the dashboard always use the in-memory fake mailbox. See `docs/ASSUMPTIONS.md` for every decision and deviation.
+`/api/run` and the dashboard demo always use the in-memory fake mailbox; the live flow uses it unless `MAIL_MODE=gmail`. See `docs/ASSUMPTIONS.md` for every decision and deviation.
 
 ## Stack
 Next.js 16 (App Router, TypeScript) · Neon Postgres + Drizzle (schema in `src/lib/db`) · Gemini via `@google/genai` · `nodemailer` + `imapflow` · `exceljs` · Zod · Vitest · Vercel.
