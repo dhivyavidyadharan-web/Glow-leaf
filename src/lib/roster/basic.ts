@@ -54,6 +54,7 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
 
   const creators: ParsedCreator[] = [];
   const idsSeen = new Map<string, number>();
+  let autoId = 0;
   const emailsSeen = new Map<string, number>();
 
   for (const { row, get } of sheet.rows) {
@@ -64,15 +65,17 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
     };
     const name = asText(get("name"));
     const email = asText(get("email")).toLowerCase();
-    const id = asText(get("creator_id")) || `C${String(creators.length + 1).padStart(3, "0")}`;
+    // Ids the sheet does not give are numbered by us, one per row, so a bad row can never cause a clash.
+    const given = asText(get("creator_id"));
+    const id = given || `C${String(++autoId).padStart(3, "0")}`;
 
     if (!name) bad("MISSING_FIELD", "name is missing.");
     if (!email) bad("MISSING_CREATOR_EMAIL", `${name || "this creator"} has no email address.`);
     else if (!EMAIL_RE.test(email)) bad("INVALID_CREATOR_EMAIL", `email "${email}" is not a valid email address.`);
     else if (emailsSeen.has(email)) bad("DUPLICATE_CREATOR_ID", `the email ${email} appears more than once (first in row ${emailsSeen.get(email)}).`);
     else emailsSeen.set(email, row);
-    if (idsSeen.has(id)) bad("DUPLICATE_CREATOR_ID", `creator id "${id}" is used more than once (first in row ${idsSeen.get(id)}).`);
-    else idsSeen.set(id, row);
+    if (given && idsSeen.has(given)) bad("DUPLICATE_CREATOR_ID", `creator id "${given}" is used more than once (first in row ${idsSeen.get(given)}).`);
+    else if (given) idsSeen.set(given, row);
 
     const fee = (key: "standard_fee" | "max_fee") => {
       const cell = get(key);

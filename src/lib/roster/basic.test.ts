@@ -133,3 +133,21 @@ describe("the manager's email and the product description", () => {
     }
   });
 });
+
+describe("ids the sheet does not give", () => {
+  it("never produce confusing 'used more than once' errors when other rows have problems", async () => {
+    const buf = await sheet([["Name", "Email"], ["Riya", "riya@example.com"], ["", "no-name@example.com"], ["Arjun", "arjun-at-example"], ["Dev", "dev@example.com"]]);
+    const r = await parseBasicRoster(buf, settings());
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors.map((e) => e.code).sort()).toEqual(["INVALID_CREATOR_EMAIL", "MISSING_FIELD"]);
+      expect(r.errors.some((e) => /creator id/.test(e.message))).toBe(false);
+    }
+  });
+  it("still catches an id the sheet itself repeats", async () => {
+    const buf = await sheet([["Id", "Name", "Email"], ["X1", "Riya", "riya@example.com"], ["X1", "Arjun", "arjun@example.com"]]);
+    const r = await parseBasicRoster(buf, settings());
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors[0].message).toMatch(/creator id "X1"/);
+  });
+});
