@@ -25,7 +25,9 @@ export type RosterErrorCode =
   | "INVALID_BUDGET"
   | "INVALID_GO_LIVE"
   | "WINDOW_CLOSED"
-  | "NO_DELIVERABLES";
+  | "NO_DELIVERABLES"
+  | "INVALID_ABOUT"
+  | "MANAGER_IS_CREATOR";
 
 export type RosterError = { code: RosterErrorCode; sheet: string; row: number | null; message: string };
 
@@ -54,6 +56,8 @@ export type ParsedInvitation = {
   /** ISO date when parseable, otherwise the original text; null when blank. */
   postDeadline: string | null;
   managerEmail: string;
+  /** The product blurb from the campaign settings, if any. */
+  about?: string | null;
   row: number;
 };
 

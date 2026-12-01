@@ -61,6 +61,7 @@ export const ctxOf = (r: InvitationRow) => ({
   niche: r.niche,
   platform: r.platform,
   engagementRate: r.engagementRate,
+  about: r.about,
 });
 
 /** Sends one creator email through the single send path and records it. Returns false if it was blocked or failed. */

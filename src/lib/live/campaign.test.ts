@@ -104,7 +104,9 @@ describe("days, reminders and the go-live cutoff", () => {
     const v = (await getRunView(db, runId))!;
     expect(v.invitations.every((i) => i.state === "NO_RESPONSE")).toBe(true);
     expect(v.run.status).toBe("COMPLETED");
-    expect(provider.sent.filter((m) => m.subject === "Creator outreach summary")).toHaveLength(1);
+    // campaigns are summarised on the dashboard; the manager is only emailed when a person has to step in
+    expect(provider.sent.filter((m) => m.subject === "Creator outreach summary")).toHaveLength(0);
+    expect(provider.sent.filter((m) => m.to.includes("manager@example.com"))).toHaveLength(0);
   });
 
   it("answers a creator who replies on day 3, and keeps negotiating well beyond five messages", async () => {

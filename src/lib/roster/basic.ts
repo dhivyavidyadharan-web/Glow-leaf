@@ -115,6 +115,13 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
   if (sheet.rows.length > MAX_INVITATIONS) e("TOO_MANY_INVITATIONS", "Creators", null, `The file has ${sheet.rows.length} creators; the limit is ${MAX_INVITATIONS} per upload.`);
   if (errors.length) return fail();
 
+  // The manager's email is for notes about the campaign. A creator must never receive it.
+  const clash = creators.find((c) => c.email === settings.managerEmail);
+  if (clash) {
+    e("MANAGER_IS_CREATOR", "Campaign", null, `Your email (${settings.managerEmail}) is also in the creators sheet (${clash.name}). Please use a different email for yourself, so a creator never receives your notes.`);
+    return fail();
+  }
+
   // The budget has to be able to pay everyone something sensible.
   if (!settings.maxPerCreator && floor500(settings.budget / creators.length) * creators.length > settings.budget) {
     e("INVALID_BUDGET", "Campaign", null, `The budget of ₹${settings.budget.toLocaleString("en-IN")} is too small for ${creators.length} creators. Raise the budget or reach out to fewer creators.`);

@@ -178,9 +178,9 @@ describe("live tick against a real Postgres (PGlite, real migration)", () => {
 
   it("the same file twice within a minute returns the existing run", async () => {
     const { runId } = await start();
-    const demo = buildDemo();
-    const hash = fileHash(await adapterBuffer(demo.creators, demo.invitations));
-    expect((await findRecentRun(db, hash, new Date()))?.id).toBe(runId);
+    // use the stored hash (an .xlsx stamps its own creation time, so rebuilding the file could change the bytes)
+    const [row] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
+    expect((await findRecentRun(db, row.fileHash, new Date()))?.id).toBe(runId);
   });
 
   it("a classifier outage never guesses: the reply waits and is retried", async () => {

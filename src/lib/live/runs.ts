@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { events, invitations, messages, runs } from "@/lib/db/schema";
 import { isTerminal } from "@/lib/machine/types";
@@ -84,6 +84,7 @@ export async function createRun(
           offeredFee: c.standardFee,
           lastStatedFee: c.standardFee,
           doNotContact: c.doNotContact,
+          about: p.about ?? null,
           ...(input.settings ? { wanted: input.settings.deliverables, pkg: input.settings.deliverables } : {}),
         };
       }),
@@ -251,6 +252,29 @@ export async function advanceRun(db: Db, runId: string, minutes: number) {
 
 export async function listRuns(db: Db, limit = 10) {
   return db.select().from(runs).orderBy(desc(runs.createdAt)).limit(limit);
+}
+
+/** The campaigns list, each with a small summary: how many creators, who replied, who confirmed and what has been committed. */
+export async function listRunsWithSummary(db: Db, limit = 10) {
+  const rows = await listRuns(db, limit);
+  if (!rows.length) return [];
+  const invs = await db.select().from(invitations).where(inArray(invitations.runId, rows.map((r) => r.id)));
+  return rows.map((r) => {
+    const mine = invs.filter((i) => i.runId === r.id);
+    const confirmed = mine.filter((i) => i.state === "CONFIRMED");
+    return {
+      id: r.id,
+      status: r.status,
+      name: r.campaignName ?? r.filename,
+      createdAt: r.createdAt,
+      creators: mine.length,
+      replied: mine.filter((i) => i.hasReplied).length,
+      confirmed: confirmed.length,
+      needsYou: mine.filter((i) => i.state === "ESCALATED").length,
+      committed: confirmed.reduce((a, i) => a + (i.agreedFee ?? 0), 0),
+      totalBudget: r.totalBudget,
+    };
+  });
 }
 
 export async function getRunView(db: Db, runId: string, now = new Date()) {

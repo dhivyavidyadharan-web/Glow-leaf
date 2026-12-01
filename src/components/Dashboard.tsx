@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Avatar, Counter, Ring, STAGE_STYLE } from "@/components/ui";
 import { LEAD_TIME_DAYS, STAGES, daysUntil, fromLive, fromQuick, inr, quality, statsOf, type CampaignView, type CreatorView } from "@/lib/view";
 
-type RunRow = { id: string; status: string; createdAt: string };
+type RunRow = { id: string; status: string; name: string; creators: number; replied: number; confirmed: number; needsYou: number; committed: number; totalBudget: number | null };
 type Insights = {
   totals: Record<string, number>;
   replyRate: number | null;
@@ -32,7 +32,7 @@ export default function Dashboard() {
   const [open, setOpen] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const [insights, setInsights] = useState<Insights | null>(null);
-  const [form, setForm] = useState({ name: "", goLive: "", budget: "", maxPerCreator: "", reels: 1, posts: 0, stories: 0, email: "" });
+  const [form, setForm] = useState({ name: "", goLive: "", budget: "", maxPerCreator: "", reels: 1, posts: 0, stories: 0, email: "", about: "" });
   const [file, setFile] = useState<File | null>(null);
 
   // ---------- loading ----------
@@ -186,6 +186,7 @@ export default function Dashboard() {
       posts: String(form.posts),
       stories: String(form.stories),
       manager_email: form.email,
+      about: form.about,
     };
     for (const [k, v] of Object.entries(fields)) if (v !== "") fd.append(k, v);
     const id = await startLive({ method: "POST", body: fd });
@@ -318,7 +319,12 @@ export default function Dashboard() {
                 </div>
               </div>
               <div className="mt-3">
-                <Field label="Your email (for the summary)">
+                <Field label="About the product" hint="Optional, one or two lines for the invitation">
+                  <textarea value={form.about} onChange={(e) => setForm({ ...form, about: e.target.value })} rows={2} maxLength={500} placeholder="A lightweight serum made for monsoon skin, launching this month." className="w-full px-3 py-2 text-sm" />
+                </Field>
+              </div>
+              <div className="mt-3">
+                <Field label="Your email" hint="Only used if the agent needs you">
                   <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@brand.com" className="w-full px-3 py-2 text-sm" />
                 </Field>
               </div>
@@ -338,13 +344,26 @@ export default function Dashboard() {
           </div>
 
           {runs.length > 0 && (
-            <div className="mt-6 flex flex-wrap items-center gap-2 text-xs">
-              <span className="muted">Your campaigns:</span>
-              {runs.slice(0, 8).map((r, i) => (
-                <button key={r.id} onClick={() => select(r.id)} className={`chip-move rounded-full border px-3 py-1 ${r.id === runId ? "border-pink-400 bg-pink-500/20" : "border-white/15 bg-white/5"}`}>
-                  Campaign {runs.length - i} · {r.status === "COMPLETED" ? "done" : r.status === "REJECTED" ? "fix file" : r.status === "ACTIVE" ? "running" : r.status.toLowerCase()}
-                </button>
-              ))}
+            <div className="mt-6">
+              <div className="muted mb-2 text-xs">Your campaigns</div>
+              <div className="flex gap-3 overflow-x-auto pb-2">
+                {runs.slice(0, 8).map((r) => (
+                  <button key={r.id} onClick={() => select(r.id)} className={`chip-move min-w-[220px] max-w-[260px] rounded-2xl border p-3 text-left ${r.id === runId ? "border-pink-400 bg-pink-500/15" : "border-white/15 bg-white/5"}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold">{r.name}</span>
+                      <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px]">{r.status === "COMPLETED" ? "done" : r.status === "REJECTED" ? "fix file" : r.status === "ACTIVE" ? "running" : r.status.toLowerCase()}</span>
+                    </div>
+                    <div className="muted mt-1 text-xs">
+                      {r.confirmed} of {r.creators} confirmed{r.replied ? ` · ${r.replied} replied` : ""}
+                      {r.needsYou ? ` · ${r.needsYou} need you` : ""}
+                    </div>
+                    <div className="mt-1 text-xs">
+                      {inr(r.committed)}
+                      {r.totalBudget ? ` of ${inr(r.totalBudget)}` : ""}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>
@@ -491,7 +510,7 @@ export default function Dashboard() {
 
             {campaign.summary && (
               <section className="glass rise mt-6 p-6">
-                <h3 className="text-lg font-bold">📬 Your summary email {campaign.summarySent ? <span className="muted text-sm font-normal">(sent once)</span> : null}</h3>
+                <h3 className="text-lg font-bold">{campaign.campaign ? "📋 Campaign summary" : "📬 Your summary email"} {!campaign.campaign && campaign.summarySent ? <span className="muted text-sm font-normal">(sent once)</span> : null}</h3>
                 <pre className="mt-3 overflow-x-auto rounded-xl bg-black/30 p-4 font-mono text-sm">{campaign.summary}</pre>
               </section>
             )}

@@ -180,6 +180,12 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
       await db.update(runs).set({ status: "COMPLETED" }).where(eq(runs.id, run.id));
       continue;
     }
+    if (run.timing === "campaign") {
+      // Campaign timing: the summary lives on the dashboard. The manager is only emailed when a person has to step in.
+      await db.update(runs).set({ status: "COMPLETED" }).where(eq(runs.id, run.id));
+      await logEvent(db, run.id, null, "campaign_settled");
+      continue;
+    }
     // Claim under a guard so only one tick can ever send it.
     const claimed = await db
       .update(runs)

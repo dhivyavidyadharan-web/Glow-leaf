@@ -21,6 +21,8 @@ export type CreatorCtx = {
   ack?: string | null;
   /** Which drafting style to use. Only the wording changes. */
   style?: string;
+  /** A line or two about the product, written by the manager. */
+  about?: string | null;
 };
 
 export type Rendered = { subject: string; body: string };
@@ -41,7 +43,7 @@ function detailsBlock(c: CreatorCtx, fee?: number): string {
   return rows.join("\n");
 }
 
-function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: number; showDetails?: boolean; howToReply?: string }): Rendered {
+function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: number; showDetails?: boolean; howToReply?: string; closing?: string }): Rendered {
   // A personal acknowledgement already says thanks, so the template's own opener is dropped to avoid thanking twice.
   const OPENERS = [/^Thanks for getting back to me! /, /^Thank you for being upfront about your rate, I really appreciate it\.? ?/, /^Wonderful, thank you! /, /^Thank you so much for letting us know and for your time\.( |$)/, /^Thank you for your message and for the details\.( |$)/];
   const context = c.ack ? OPENERS.reduce((s, re) => s.replace(re, ""), lines.context) : lines.context;
@@ -50,6 +52,7 @@ function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: num
   if (details) parts.push(`Details:\n${details}`);
   parts.push(lines.ask);
   if (lines.howToReply) parts.push(lines.howToReply);
+  if (lines.closing) parts.push(lines.closing);
   parts.push(SIGN_OFF);
   return { subject: creatorSubject(c.inviteId), body: parts.join("\n\n") };
 }
@@ -62,7 +65,9 @@ function whyYou(c: CreatorCtx): string {
   return parts.length ? ` ${parts.join(" ")}.` : "";
 }
 
-const REPLY_HINT = 'Just reply "yes" to accept, or tell us the fee you have in mind.';
+const REPLY_HINT = 'If this sounds good, just reply "yes" and we will take it from there. If you would like to talk about the fee or what is included, tell us what would work for you. We are happy to find something that suits you.';
+const WARM_CLOSING = "Thank you so much for your time. We would be so happy to work with you, and we look forward to hearing from you!";
+const LOOKING_FORWARD = "Looking forward to hearing from you!";
 
 export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx, fee?: number): Rendered {
   const need = () => {
@@ -74,13 +79,23 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
   switch (template) {
     case "invite": {
       const fit = whyYou(c);
+      const about = c.about ? ` ${c.about.replace(/\s+/g, " ").trim()}` : "";
+      const campaign = c.campaign ? ` our campaign "${c.campaign}"` : " our next campaign";
+      const hello = "I hope you are having a lovely week!";
+      const who = "I'm Meera from Glowleaf, a skincare brand based in Mumbai.";
       const context =
-        style === "short"
-          ? `I'm Meera from Glowleaf. Would you be up for ${c.campaign ?? "a collaboration"}?`
-          : style === "value"
-            ? `I'm Meera from Glowleaf, a skincare brand based in Mumbai.${fit || " We think you would be a great fit."} We'd love to have you on ${c.campaign ?? "our next campaign"}.`
-            : `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.${fit}`;
-      return compose(c, { context, ask: style === "short" ? "Interested?" : "Would you be up for it?", fee: need(), howToReply: REPLY_HINT });
+        style === "value"
+          ? `${hello} ${who}${fit || " We think you would be a wonderful fit for what we are building."}${about} We would love to invite you to be part of${campaign}.`
+          : style === "story"
+            ? `${who}${about || " We are a small team that cares about making skincare feel simple and personal."}${fit} ${hello} We would love to invite you to be part of${campaign}.`
+            : `${hello} ${who}${about}${fit} We would love to invite you to be part of${campaign}.`;
+      return compose(c, {
+        context,
+        ask: "Here is what we have in mind. Would you be up for it?",
+        fee: need(),
+        howToReply: REPLY_HINT,
+        closing: WARM_CLOSING,
+      });
     }
     case "restate_fee": {
       const context =
@@ -89,7 +104,7 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
           : style === "scope"
             ? "Thanks for getting back to me! We are happy to talk about what is included too, so we can find something that works for you."
             : "Thanks for getting back to me! So we're on the same page, here is what we can do.";
-      return compose(c, { context, ask: `We can do ${formatINR(need())} for this collaboration. Does that work for you?`, fee, howToReply: 'Please reply "yes" to confirm that fee and we will lock it in.' });
+      return compose(c, { context, ask: `We can do ${formatINR(need())} for this collaboration. Does that work for you?`, fee, howToReply: 'Please reply "yes" to confirm that fee and we will lock it in.', closing: LOOKING_FORWARD });
     }
     case "counter_max": {
       const base = "Thank you for being upfront about your rate, I really appreciate it.";
@@ -100,20 +115,28 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
             ? `${base} If it helps, we are also open to adjusting what is included to fit your rate.`
             : `${base}${c.engagementRate ? ` Your ${c.engagementRate}% engagement is a big reason we want to work with you, so we have stretched as far as we can.` : ""}`;
       const timeline = style === "deadline" && goLive ? ` We are locking in our creators for the ${goLive} launch.` : "";
-      return compose(c, { context: `${context}${timeline}`, ask: `The most we are able to approve for this collaboration is ${formatINR(need())}. Would that work for you?`, fee, howToReply: 'Please reply "yes" if you are happy with that.' });
+      return compose(c, {
+        context: `${context}${timeline}`,
+        ask: `The most we are able to approve for this collaboration is ${formatINR(need())}. Would that work for you?`,
+        fee,
+        howToReply: 'Please reply "yes" if you are happy with that.',
+        closing: "We would love to have you on board. Looking forward to hearing from you!",
+      });
     }
     case "clarify":
       return compose(c, {
         context: "I want to make sure I understood your message correctly.",
         ask: `Our offer is ${formatINR(need())}. Could you let us know with a clear yes or no, or tell us the fee you would like to discuss?`,
         fee,
+        closing: LOOKING_FORWARD,
       });
     case "reminder":
       return compose(c, {
         context: style === "deadline" && goLive ? `I wanted to check in as we are finalising our creator line-up for the ${goLive} launch.` : "Just a gentle reminder about the collaboration I sent over earlier. I know inboxes get busy!",
         ask: "Would you be able to let us know if you are interested?",
         fee: need(),
-        howToReply: REPLY_HINT,
+        howToReply: 'Just reply "yes" to accept, or tell us what would work for you.',
+        closing: LOOKING_FORWARD,
       });
     case "deal_confirmed":
       return compose(c, {

@@ -112,3 +112,24 @@ describe("a very basic creator sheet", () => {
     expect(r.ok).toBe(false);
   });
 });
+
+describe("the manager's email and the product description", () => {
+  it("refuses a manager email that is also a creator, so a creator never receives manager notes", async () => {
+    const buf = await sheet([["Name", "Email"], ["Riya", "riya@example.com"], ["Boss", "manager@example.com"]]);
+    const r = await parseBasicRoster(buf, settings());
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors[0].code).toBe("MANAGER_IS_CREATOR");
+      expect(r.errors[0].message).toMatch(/different email/);
+    }
+  });
+  it("keeps the product description, but refuses prices and very long text", () => {
+    expect(settings({ about: "  A lightweight   serum for monsoon skin. " }).about).toBe("A lightweight serum for monsoon skin.");
+    expect(settings({ about: "" }).about).toBeNull();
+    for (const bad of ["Only ₹49,999 today", "Worth 50000 rupees", "x".repeat(501)]) {
+      const r = parseCampaignSettings({ ...good, about: bad }, NOW);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors[0].code).toBe("INVALID_ABOUT");
+    }
+  });
+});

@@ -18,7 +18,10 @@ export type CampaignSettings = {
   /** The most any one creator can be paid (defaults to an equal share of the budget). */
   maxPerCreator: number | null;
   deliverables: Package;
+  /** The manager's email. Only used when a person has to step in. Never a creator's address. */
   managerEmail: string;
+  /** One or two lines about the product, used in the invitation. */
+  about: string | null;
 };
 
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
@@ -34,8 +37,8 @@ const count = (v: unknown) => {
 
 export function parseCampaignSettings(raw: Record<string, unknown>, now: Date = new Date()): { ok: true; settings: CampaignSettings } | { ok: false; errors: RosterError[] } {
   const errors: RosterError[] = [];
-  const bad = (code: RosterErrorCode | "INVALID_GO_LIVE" | "WINDOW_CLOSED" | "INVALID_BUDGET" | "NO_DELIVERABLES", message: string) =>
-    errors.push({ code: code as RosterErrorCode, sheet: "Campaign", row: null, message });
+  const bad = (code: RosterErrorCode, message: string) =>
+    errors.push({ code, sheet: "Campaign", row: null, message });
 
   const name = String(pick(raw, "name", "campaignName", "campaign_name") ?? "").trim() || "Campaign";
 
@@ -71,8 +74,13 @@ export function parseCampaignSettings(raw: Record<string, unknown>, now: Date = 
   const managerEmail = String(pick(raw, "managerEmail", "manager_email", "email") ?? "").trim().toLowerCase();
   if (!EMAIL_RE.test(managerEmail)) bad("MISSING_MANAGER_EMAIL", "Please give your email address so the agent can send you the summary.");
 
+  const about = String(pick(raw, "about", "product", "productBlurb", "product_blurb", "description") ?? "").replace(/\s+/g, " ").trim();
+  if (about.length > 500) bad("INVALID_ABOUT", "The product description is too long. Please keep it to a line or two (500 characters at most).");
+  // The description goes straight into an email, so it must not smuggle in prices: the agent alone speaks about money.
+  else if (/₹|\brs\.?\s*\d|\binr\b|\b\d{4,}\b/i.test(about)) bad("INVALID_ABOUT", "Please describe the product without prices or long numbers. The agent handles everything about money.");
+
   if (errors.length || !goLive || !b || !b.ok) return { ok: false, errors };
-  return { ok: true, settings: { name, goLive, cutoffAt, budget: b.value, maxPerCreator, deliverables, managerEmail } };
+  return { ok: true, settings: { name, goLive, cutoffAt, budget: b.value, maxPerCreator, deliverables, managerEmail, about: about || null } };
 }
 
 /** Whole rupees, rounded down to a clean multiple of 500 (never below 500). */
@@ -113,6 +121,7 @@ export function deriveInvitations(creators: ParsedCreator[], settings: CampaignS
     deliverables: pkgText(settings.deliverables),
     postDeadline: settings.goLive,
     managerEmail: settings.managerEmail,
+    about: settings.about,
     row: c.row,
   }));
 }

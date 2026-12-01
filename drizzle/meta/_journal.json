@@ -22,6 +22,13 @@
       "when": 1796133458710,
       "tag": "0002_purple_serpent_society",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796142601621,
+      "tag": "0003_natural_avengers",
+      "breakpoints": true
     }
   ]
 }

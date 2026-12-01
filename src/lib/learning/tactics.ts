@@ -8,16 +8,16 @@ import { invitations, messages } from "@/lib/db/schema";
  * trying the others now and then. Styles only change how the email is worded, never a fee, a limit or a rule.
  */
 export const STYLES: Record<string, string[]> = {
-  invite: ["warm", "short", "value"],
+  invite: ["warm", "value", "story"],
   restate_fee: ["plain", "value", "scope"],
   counter_max: ["plain", "value", "scope", "deadline"],
   reminder: ["gentle", "deadline"],
 };
 
 export const STYLE_LABEL: Record<string, string> = {
-  "invite:warm": "Warm opening",
-  "invite:short": "Short and direct opening",
+  "invite:warm": "Warm welcome, then the invitation",
   "invite:value": "Opening that leads with why we picked you",
+  "invite:story": "Opening that leads with the brand and product",
   "restate_fee:plain": "Plain fee confirmation",
   "restate_fee:value": "Compliment, then confirm the fee",
   "restate_fee:scope": "Confirm the fee and offer flexibility on deliverables",

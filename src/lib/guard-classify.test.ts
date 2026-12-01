@@ -138,3 +138,26 @@ describe("personal acknowledgement on closing emails", () => {
     expect(renderCreatorEmail("holding", { ...c, ack: "Thanks for the details." }).body).not.toContain("Thank you for your message and for the details");
   });
 });
+
+describe("the invitation is warm and complete", () => {
+  const c = { inviteId: "INV-001", creatorName: "Dhivya Rao", campaign: "Monsoon Glow", deliverables: "1 Reel + 1 Static post", postDeadline: "2027-01-20", niche: "skincare", platform: "Instagram", engagementRate: 4.8, about: "A lightweight serum made for monsoon skin." };
+  it("has a greeting, who we are, the product, the deliverables, the fee, and a warm thank-you", () => {
+    for (const style of ["warm", "value", "story"]) {
+      const e = renderCreatorEmail("invite", { ...c, style }, 22500);
+      expect(e.body.startsWith("Hi Dhivya,")).toBe(true);
+      expect(e.body).toContain("Glowleaf, a skincare brand based in Mumbai");
+      expect(e.body).toContain("A lightweight serum made for monsoon skin.");
+      expect(e.body).toContain("1 Reel + 1 Static post");
+      expect(e.body).toContain("₹22,500");
+      expect(e.body).toContain("Thank you so much for your time");
+      expect(e.body).toContain("look forward to hearing from you");
+      expect(e.body.length).toBeGreaterThan(700);
+      expect(e.body.endsWith("Warm regards,\nMeera\nCreator Partnerships, Glowleaf")).toBe(true);
+    }
+  });
+  it("still works with no product line and no extra details", () => {
+    const e = renderCreatorEmail("invite", { inviteId: "INV-002", creatorName: "Arjun", campaign: null, deliverables: null, postDeadline: null }, 10000);
+    expect(e.body).toContain("Hi Arjun,");
+    expect(e.body).not.toMatch(/null|undefined/);
+  });
+});

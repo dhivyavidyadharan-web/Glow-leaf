@@ -93,6 +93,8 @@ export const invitations = pgTable(
     agreedPackage: jsonb("agreed_package").$type<Package | null>(),
     reminderCount: integer("reminder_count").notNull().default(0),
     lastOutboundAt: timestamp("last_outbound_at", { withTimezone: true }),
+    /** A line or two about the product, written by the manager and used as-is in the invitation. */
+    about: text("about"),
 
     /** Invitations are inserted first and sent by the tick, so a crash can never double-send. */
     inviteSentAt: timestamp("invite_sent_at", { withTimezone: true }),
