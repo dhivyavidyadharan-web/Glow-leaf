@@ -72,6 +72,24 @@ export default function Dashboard() {
     };
   }, [runId, load]);
 
+  // With real email on, the open dashboard also asks the agent to check the inbox every 20 seconds (GitHub does it every 5 minutes anyway).
+  const watching = realMail && campaign?.status === "ACTIVE";
+  useEffect(() => {
+    if (!runId || !watching) return;
+    let running = false;
+    const t = setInterval(async () => {
+      if (running) return;
+      running = true;
+      try {
+        await fetch(`/api/runs/${runId}/tick`, { method: "POST" });
+      } catch {
+        // the next round will try again
+      }
+      running = false;
+    }, 20000);
+    return () => clearInterval(t);
+  }, [runId, watching]);
+
   // ---------- actions ----------
   function select(id: string) {
     setRunId(id);
