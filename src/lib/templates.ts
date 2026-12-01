@@ -42,7 +42,9 @@ function detailsBlock(c: CreatorCtx, fee?: number): string {
 }
 
 function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: number; showDetails?: boolean; howToReply?: string }): Rendered {
-  const parts = [`Hi ${firstName(c.creatorName)},`, `${c.ack ? c.ack + " " : ""}${lines.context}`];
+  // A personal acknowledgement already says thanks, so the template's own opener is dropped to avoid thanking twice.
+  const context = c.ack ? lines.context.replace(/^Thanks for getting back to me! /, "").replace(/^Thank you for being upfront about your rate, I really appreciate it\.? ?/, "") : lines.context;
+  const parts = [`Hi ${firstName(c.creatorName)},`, `${c.ack ? c.ack + " " : ""}${context}`.trim()];
   const details = lines.showDetails === false ? "" : detailsBlock(c, lines.fee);
   if (details) parts.push(`Details:\n${details}`);
   parts.push(lines.ask);

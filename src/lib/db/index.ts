@@ -24,7 +24,7 @@ export function getDb(): Db {
   if (!_db) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set");
-    _db = drizzle({ client: new Pool({ connectionString: cleanUrl(url) }), schema }) as unknown as Db;
+    _db = drizzle({ client: new Pool({ connectionString: cleanUrl(url), max: 5, idleTimeoutMillis: 5000 }), schema }) as unknown as Db;
   }
   return _db;
 }

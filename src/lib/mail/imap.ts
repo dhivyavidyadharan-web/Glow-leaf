@@ -62,23 +62,34 @@ export async function fetchRecent(sinceHours = 48, opts: { includeSelf?: boolean
   const user = process.env.GMAIL_SENDER;
   const pass = process.env.GMAIL_APP_PASSWORD;
   if (!user || !pass) throw new Error("GMAIL_SENDER and GMAIL_APP_PASSWORD must be set to read replies");
-  const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass: pass.replace(/\s+/g, "") }, logger: false });
-  const out: InboundMail[] = [];
-  await client.connect();
-  try {
-    const lock = await client.getMailboxLock("INBOX");
+  const read = async (): Promise<InboundMail[]> => {
+    const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass: pass.replace(/\s+/g, "") }, logger: false });
+    const found: InboundMail[] = [];
     try {
-      const since = new Date(Date.now() - sinceHours * 3600_000);
-      for await (const m of client.fetch({ since }, { source: true, internalDate: true })) {
-        if (!m.source) continue;
-        const mail = await parseRaw(m.source);
-        if (mail.fromEmail && (opts.includeSelf || mail.fromEmail !== user.toLowerCase())) out.push(mail);
+      await client.connect();
+      const lock = await client.getMailboxLock("INBOX");
+      try {
+        const since = new Date(Date.now() - sinceHours * 3600_000);
+        for await (const m of client.fetch({ since }, { source: true, internalDate: true })) {
+          if (!m.source) continue;
+          const mail = await parseRaw(m.source);
+          if (mail.fromEmail && (opts.includeSelf || mail.fromEmail !== user.toLowerCase())) found.push(mail);
+        }
+      } finally {
+        lock.release();
       }
+      return found;
     } finally {
-      lock.release();
+      await client.logout().catch(() => client.close());
     }
-  } finally {
-    await client.logout().catch(() => undefined);
+  };
+  // Gmail sometimes drops a connection (for example after the computer slept). One quick retry is enough.
+  let out: InboundMail[];
+  try {
+    out = await read();
+  } catch {
+    await new Promise((r) => setTimeout(r, 1500));
+    out = await read();
   }
   return out;
 }

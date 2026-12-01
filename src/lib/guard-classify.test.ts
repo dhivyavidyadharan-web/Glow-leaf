@@ -116,3 +116,15 @@ describe("classifier (offline heuristic + verifier)", () => {
   });
   it("heuristic returns a safe label for empty text", () => expect(classifyHeuristic("").intent).toBe("unclear"));
 });
+
+describe("personal acknowledgement", () => {
+  const c = { inviteId: "INV-001", creatorName: "Dhivya", campaign: "Monsoon Glow", deliverables: "1 Reel", postDeadline: "2027-01-20" };
+  it("replaces the template's own thank-you, so the creator is not thanked twice", () => {
+    for (const style of ["plain", "value", "scope"]) {
+      const e = renderCreatorEmail("restate_fee", { ...c, style, ack: "Thank you for sharing your rate with us." }, 27000);
+      expect(e.body).toContain("Thank you for sharing your rate with us.");
+      expect(e.body).not.toContain("Thanks for getting back to me");
+    }
+    expect(renderCreatorEmail("restate_fee", { ...c, style: "plain" }, 27000).body).toContain("Thanks for getting back to me");
+  });
+});
