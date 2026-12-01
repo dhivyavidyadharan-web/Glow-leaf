@@ -80,8 +80,12 @@ export const floor500 = (n: number) => Math.max(500, Math.floor(n / 500) * 500);
 export const round500 = (n: number) => Math.max(500, Math.round(n / 500) * 500);
 
 /**
- * Fills in fees for creators whose sheet has none. Equal share of the budget is the most one creator can get, unless the manager
- * set one. The opening offer is 70% of that. A fee in the sheet always wins.
+ * Works out each creator's opening offer and maximum.
+ * - The most one creator can get is an equal share of the campaign budget, unless the manager set a cap.
+ * - If the sheet says what the creator charges, that is where we negotiate from: we never pay more than they ask (or the cap, if lower),
+ *   and open at 75% of that.
+ * - With no charge in the sheet, the opening offer is 70% of the cap.
+ * - Explicit standard and maximum fees in the sheet always win.
  */
 export function deriveFees(creators: ParsedCreator[], settings: CampaignSettings): { standard: number; max: number }[] {
   const cap = settings.maxPerCreator ?? floor500(settings.budget / Math.max(1, creators.length));
@@ -89,6 +93,10 @@ export function deriveFees(creators: ParsedCreator[], settings: CampaignSettings
     const hasStd = c.standardFee > 0;
     const hasMax = c.maxFee > 0;
     if (hasStd && hasMax) return { standard: c.standardFee, max: c.maxFee };
+    if (!hasStd && !hasMax && c.quotedFee) {
+      const max = Math.min(c.quotedFee, cap);
+      return { standard: Math.min(max, round500(max * 0.75)), max };
+    }
     if (hasStd) return { standard: c.standardFee, max: Math.max(c.standardFee, cap >= c.standardFee ? cap : round500(c.standardFee * 1.3)) };
     if (hasMax) return { standard: Math.min(c.maxFee, round500(c.maxFee * 0.7)), max: c.maxFee };
     const max = cap;

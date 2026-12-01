@@ -18,7 +18,9 @@ const FIELDS: Field[] = [
   { key: "followers", required: false, aliases: ["followers", "followercount", "subscribers"] },
   { key: "engagement_rate", required: false, aliases: ["engagementrate", "engagement", "engagementpercent", "er"] },
   { key: "avg_reel_views", required: false, aliases: ["avgreelviews", "averagereelviews", "avgviews", "reelviews"] },
-  { key: "standard_fee", required: false, aliases: ["standardfee", "standardrate", "basefee", "rate", "fee", "price", "ask", "budgetperreel"] },
+  { key: "standard_fee", required: false, aliases: ["standardfee", "standardrate", "basefee"] },
+  // What the creator charges. Many words for it: rate, fee, price, charges per reel, quote...
+  { key: "quoted_fee", required: false, aliases: ["rate", "fee", "price", "ask", "charge", "charges", "quote", "quoted", "quotedfee", "rateperreel", "feeperreel", "chargeperreel", "chargesperreel", "priceperreel", "budgetperreel", "cost", "costperreel", "amount"] },
   { key: "max_fee", required: false, aliases: ["maxfee", "maximumfee", "maxbudget", "approvedmax", "ceiling", "cap"] },
   { key: "do_not_contact", required: false, aliases: ["donotcontact", "dnc", "optout", "optedout"] },
 ];
@@ -82,6 +84,13 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
     };
     const standardFee = fee("standard_fee");
     const maxFee = fee("max_fee");
+    let quotedFee: number | null = null;
+    const quoteCell = get("quoted_fee");
+    if (!isBlank(quoteCell)) {
+      const q = parseFeeCell(primitive(quoteCell));
+      if (q.ok) quotedFee = q.value;
+      else bad(q.reason === "negative" ? "NEGATIVE_FEE" : "INVALID_FEE", `what they charge ("${q.raw}") is not a whole rupee amount (e.g. 10000).`);
+    }
 
     if (ok) {
       creators.push({
@@ -93,6 +102,7 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
         followers: parseCount(get("followers")),
         engagementRate: parseRate(get("engagement_rate")),
         avgReelViews: parseCount(get("avg_reel_views")),
+        quotedFee,
         standardFee,
         maxFee,
         doNotContact: parseBool(get("do_not_contact")),

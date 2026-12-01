@@ -38,6 +38,8 @@ export type ParsedCreator = {
   followers: number | null;
   engagementRate: number | null;
   avgReelViews: number | null;
+  /** What the creator says they charge (from a basic sheet). We negotiate from it and never pay more than it. */
+  quotedFee: number | null;
   standardFee: number;
   maxFee: number;
   doNotContact: boolean;
@@ -321,6 +323,7 @@ export async function parseRoster(buffer: Buffer | ArrayBuffer | Uint8Array): Pr
         followers: parseCount(get("followers")),
         engagementRate: parseRate(get("engagement_rate")),
         avgReelViews: parseCount(get("avg_reel_views")),
+        quotedFee: null,
         standardFee: fees.standard_fee!,
         maxFee: fees.max_fee!,
         doNotContact: parseBool(get("do_not_contact")),

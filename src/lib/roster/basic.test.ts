@@ -58,15 +58,28 @@ describe("a very basic creator sheet", () => {
     if (r.ok) expect(r.creators[0]).toMatchObject({ name: "Riya", niche: "skincare", followers: 120000, engagementRate: 4.8 });
   });
 
-  it("a fee column in the sheet wins over the derived one", async () => {
-    const buf = await sheet([["Name", "Email", "Rate"], ["Riya", "riya@example.com", 15000], ["Arjun", "arjun@example.com", null]]);
-    const r = await parseBasicRoster(buf, settings({ budget: 100000 }));
+  it("what a creator charges is where we negotiate from, and never what we pay above", async () => {
+    const buf = await sheet([["Name", "Email", "Rate"], ["Riya", "riya@example.com", 15000], ["Arjun", "arjun@example.com", null], ["Priya", "priya@example.com", 70000]]);
+    const r = await parseBasicRoster(buf, settings({ budget: 150000 })); // 50,000 most per creator
     expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.creators[0].standardFee).toBe(15000);
-      expect(r.creators[0].maxFee).toBe(50000); // equal share of the budget
-      expect(r.creators[1]).toMatchObject({ standardFee: 35000, maxFee: 50000 });
+    if (!r.ok) return;
+    expect(r.creators[0]).toMatchObject({ quotedFee: 15000, standardFee: 11500, maxFee: 15000 }); // charges less than the cap: never pay above their ask
+    expect(r.creators[1]).toMatchObject({ quotedFee: null, standardFee: 35000, maxFee: 50000 }); // no charge given: share of the budget
+    expect(r.creators[2]).toMatchObject({ quotedFee: 70000, standardFee: 37500, maxFee: 50000 }); // charges more than the cap: negotiate up to the cap
+  });
+
+  it("recognises the many ways a sheet can say what someone charges", async () => {
+    for (const header of ["Rate", "Fee", "Price", "Charges per reel", "Rate per Reel (₹)", "Quote", "Cost"]) {
+      const r = await parseBasicRoster(await sheet([["Name", "Email", header], ["Riya", "riya@example.com", 20000]]), settings({ budget: 100000 }));
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.creators[0].quotedFee, header).toBe(20000);
     }
+  });
+
+  it("explicit standard and maximum fees in the sheet win over everything", async () => {
+    const r = await parseBasicRoster(await sheet([["Name", "Email", "Standard Fee", "Max Fee"], ["Riya", "riya@example.com", 8000, 12000]]), settings());
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.creators[0]).toMatchObject({ standardFee: 8000, maxFee: 12000 });
   });
 
   it("the most to pay one creator can be set by the manager", async () => {
