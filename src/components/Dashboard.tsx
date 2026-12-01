@@ -25,6 +25,7 @@ export default function Dashboard() {
     }
   });
   const [offline, setOffline] = useState(false);
+  const [realMail, setRealMail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,8 +38,10 @@ export default function Dashboard() {
   // ---------- loading ----------
   const loadRuns = useCallback(async () => {
     const j = await fetch("/api/runs").then((r) => r.json()).catch(() => null);
-    if (j?.ok) setRuns(j.runs);
-    else if (j?.errors?.[0]?.code === "NOT_CONFIGURED") setOffline(true);
+    if (j?.ok) {
+      setRuns(j.runs);
+      setRealMail(!!j.realMail);
+    } else if (j?.errors?.[0]?.code === "NOT_CONFIGURED") setOffline(true);
   }, []);
 
   const load = useCallback(async (id: string) => {
@@ -426,15 +429,20 @@ export default function Dashboard() {
             {/* Controls */}
             {campaign.source === "live" && campaign.status === "ACTIVE" && (
               <section className="rise mt-5 flex flex-wrap gap-3">
-                <button className="btn" disabled={busy} onClick={() => runId && playToEnd(runId)}>
-                  ▶ Let the agent finish (sample creators reply)
-                </button>
+                {!realMail && (
+                  <button className="btn" disabled={busy} onClick={() => runId && playToEnd(runId)}>
+                    ▶ Let the agent finish (sample creators reply)
+                  </button>
+                )}
                 <button className="btn-ghost" disabled={busy} onClick={() => act("tick")}>
                   🔄 Check for new replies
                 </button>
-                <button className="btn-ghost" disabled={busy} onClick={() => act("advance", { minutes: 45 })}>
-                  ⏩ Skip ahead
-                </button>
+                {!realMail && (
+                  <button className="btn-ghost" disabled={busy} onClick={() => act("advance", { minutes: 45 })}>
+                    ⏩ Skip ahead
+                  </button>
+                )}
+                {realMail && <span className="muted self-center text-sm">📬 Real email is on: replies from creators are picked up automatically.</span>}
               </section>
             )}
 
@@ -496,6 +504,7 @@ export default function Dashboard() {
           key={selected.id}
           c={selected}
           busy={busy}
+          realMail={realMail}
           onClose={() => setOpen(null)}
           onReply={(text) => act("reply", { inviteId: selected.id, text })}
           onDecide={(b) => act("decision", { inviteId: selected.id, ...b })}
@@ -743,7 +752,7 @@ function Deliv({ emoji, label, n }: { emoji: string; label: string; n: number })
 
 // ---------------------------------------------------------------- drawer
 
-function Drawer({ c, busy, onClose, onReply, onDecide }: { c: CreatorView; busy: boolean; onClose: () => void; onReply: (t: string) => void; onDecide: (b: { action: string; fee?: number; note?: string }) => void }) {
+function Drawer({ c, busy, realMail, onClose, onReply, onDecide }: { c: CreatorView; busy: boolean; realMail: boolean; onClose: () => void; onReply: (t: string) => void; onDecide: (b: { action: string; fee?: number; note?: string }) => void }) {
   const [text, setText] = useState("");
   const [fee, setFee] = useState(String(c.offered));
   const [note, setNote] = useState("");
@@ -853,7 +862,7 @@ function Drawer({ c, busy, onClose, onReply, onDecide }: { c: CreatorView; busy:
           </div>
         )}
 
-        {c.canReply && (
+        {c.canReply && !realMail && (
           <form
             className="mt-5 flex gap-2"
             onSubmit={(e) => {

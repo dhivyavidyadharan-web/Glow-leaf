@@ -77,7 +77,7 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
           : style === "value"
             ? `I'm Meera from Glowleaf, a skincare brand based in Mumbai.${fit || " We think you would be a great fit."} We'd love to have you on ${c.campaign ?? "our next campaign"}.`
             : `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.${fit}`;
-      return compose(c, { context, ask: style === "short" ? "The details are below." : "Would you be up for it?", fee: need(), howToReply: REPLY_HINT });
+      return compose(c, { context, ask: style === "short" ? "Interested?" : "Would you be up for it?", fee: need(), howToReply: REPLY_HINT });
     }
     case "restate_fee": {
       const context =
