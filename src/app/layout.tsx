@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Glowleaf creator outreach",
+  title: "Glowleaf Outreach",
   description: "Upload a creator roster; Glowleaf emails, negotiates within approved fees, and reports back once.",
 };
 
