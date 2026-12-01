@@ -128,3 +128,13 @@ describe("personal acknowledgement", () => {
     expect(renderCreatorEmail("restate_fee", { ...c, style: "plain" }, 27000).body).toContain("Thanks for getting back to me");
   });
 });
+
+describe("personal acknowledgement on closing emails", () => {
+  const c = { inviteId: "INV-001", creatorName: "Dhivya", campaign: "Monsoon Glow", deliverables: "1 Reel", postDeadline: "2027-01-20", ack: "That is wonderful to hear, thank you for accepting." };
+  it("does not repeat the thank-you or the 'wonderful'", () => {
+    const confirmed = renderCreatorEmail("deal_confirmed", c, 27000).body;
+    expect(confirmed.match(/wonderful/gi)).toHaveLength(1);
+    expect(renderCreatorEmail("polite_no", { ...c, ack: "Thanks for letting us know." }).body).not.toContain("Thank you so much for letting us know");
+    expect(renderCreatorEmail("holding", { ...c, ack: "Thanks for the details." }).body).not.toContain("Thank you for your message and for the details");
+  });
+});
