@@ -83,11 +83,14 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
       const campaign = c.campaign ? ` our campaign "${c.campaign}"` : " our next campaign";
       const hello = "I hope you are having a lovely week!";
       const who = "I'm Meera from Glowleaf, a skincare brand based in Mumbai.";
+      // Nothing here states anything about the brand beyond what the manager typed: no invented claims.
+      // The "story" style leads with the product line, so without one it is the same as the warm style.
+      const effective = style === "story" && !c.about ? "warm" : style;
       const context =
-        style === "value"
+        effective === "value"
           ? `${hello} ${who}${fit || " We think you would be a wonderful fit for what we are building."}${about} We would love to invite you to be part of${campaign}.`
-          : style === "story"
-            ? `${who}${about || " We are a small team that cares about making skincare feel simple and personal."}${fit} ${hello} We would love to invite you to be part of${campaign}.`
+          : effective === "story"
+            ? `${who}${about} ${hello}${fit} We would love to invite you to be part of${campaign}.`
             : `${hello} ${who}${about}${fit} We would love to invite you to be part of${campaign}.`;
       return compose(c, {
         context,

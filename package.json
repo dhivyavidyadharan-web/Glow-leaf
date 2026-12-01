@@ -17,7 +17,8 @@
     "db:check": "tsx scripts/check-db.ts",
     "make:mock": "tsx scripts/make-mock-roster.mts",
     "agent": "node scripts/run-agent.mjs",
-    "make:live": "tsx scripts/make-live-test.mts"
+    "make:live": "tsx scripts/make-live-test.mts",
+    "make:bad": "tsx scripts/make-bad-roster.mts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

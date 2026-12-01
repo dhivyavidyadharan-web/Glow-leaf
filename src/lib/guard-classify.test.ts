@@ -161,3 +161,14 @@ describe("the invitation is warm and complete", () => {
     expect(e.body).not.toMatch(/null|undefined/);
   });
 });
+
+describe("the invitation never makes up claims about the brand", () => {
+  it("only says about the brand what the manager typed", () => {
+    const c = { inviteId: "INV-001", creatorName: "Riya", campaign: "Monsoon Glow", deliverables: "1 Reel", postDeadline: "2027-01-20" };
+    for (const style of ["warm", "value", "story"]) {
+      const body = renderCreatorEmail("invite", { ...c, style }, 10000).body;
+      expect(body).not.toMatch(/small team|simple and personal|cruelty|natural|dermatolog|award|best-selling|loved by/i);
+      expect(body.indexOf("I hope you are having a lovely week!")).toBeLessThan(body.indexOf("Details:"));
+    }
+  });
+});
