@@ -4,6 +4,7 @@ import {
   text,
   integer,
   boolean,
+  real,
   timestamp,
   jsonb,
   bigserial,
@@ -21,7 +22,7 @@ export const runs = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     filename: text("filename").notNull(),
     fileHash: text("file_hash").notNull(),
-    status: text("status", { enum: ["REJECTED", "ACTIVE", "COMPLETED"] }).notNull(),
+    status: text("status", { enum: ["DRAFT", "REJECTED", "ACTIVE", "COMPLETED"] }).notNull(),
     errors: jsonb("errors").notNull().default([]),
     managerEmails: jsonb("manager_emails").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -46,6 +47,10 @@ export const invitations = pgTable(
     creatorName: text("creator_name").notNull(),
     creatorEmail: text("creator_email").notNull(),
     niche: text("niche"),
+    platform: text("platform"),
+    followers: integer("followers"),
+    engagementRate: real("engagement_rate"),
+    avgReelViews: integer("avg_reel_views"),
     standardFee: integer("standard_fee").notNull(),
     maxFee: integer("max_fee").notNull(),
     campaign: text("campaign"),
@@ -65,6 +70,9 @@ export const invitations = pgTable(
     escalationSent: boolean("escalation_sent").notNull().default(false),
     closingSent: boolean("closing_sent").notNull().default(false),
     hasReplied: boolean("has_replied").notNull().default(false),
+    replyCount: integer("reply_count").notNull().default(0),
+    /** Set when a manager reopens an escalated invitation, so its timers restart. */
+    reopenedAt: timestamp("reopened_at", { withTimezone: true }),
 
     /** Invitations are inserted first and sent by the tick, so a crash can never double-send. */
     inviteSentAt: timestamp("invite_sent_at", { withTimezone: true }),

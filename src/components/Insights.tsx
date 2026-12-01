@@ -8,6 +8,7 @@ type Ins = {
   counters: { used: number; accepted: number; acceptedRate: number | null };
   avgAgreedVsStandard: number | null;
   escalations: Record<string, number>;
+  feedback?: { inviteId: string | null; note: string; action: string; at: string }[];
   advice: string[];
   note: string;
 };
@@ -46,6 +47,19 @@ export default function Insights() {
         <li>Average agreed fee vs standard: {data.avgAgreedVsStandard === null ? "n/a" : `${data.avgAgreedVsStandard}%`}</li>
         <li>Escalations: {Object.keys(data.escalations).length ? Object.entries(data.escalations).map(([k, v]) => `${k} ${v}`).join(", ") : "none yet"}</li>
       </ul>
+      {data.feedback && data.feedback.length > 0 && (
+        <>
+          <h3 className="mt-4 text-sm font-medium">Feedback left by managers</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+            {data.feedback.map((f, k) => (
+              <li key={k}>
+                {f.inviteId ? `${f.inviteId}: ` : ""}
+                {f.note} <span className="text-xs text-neutral-500">({f.action})</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <h3 className="mt-4 text-sm font-medium">Suggestions for the manager</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
         {data.advice.map((a, i) => (

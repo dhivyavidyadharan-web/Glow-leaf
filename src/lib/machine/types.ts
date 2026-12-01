@@ -23,9 +23,14 @@ export type Inv = {
   escalationSent: boolean;
   closingSent: boolean;
   hasReplied: boolean;
+  /** How many real creator replies have been handled (auto-replies do not count). */
+  replyCount: number;
 };
 
-export type EscalationReason = "exclusivity" | "ad_reuse" | "out_of_brief" | "question";
+export type EscalationReason = "exclusivity" | "ad_reuse" | "out_of_brief" | "question" | "long_negotiation";
+
+/** After this many creator replies without a settled outcome, the agent stops and a human takes over. */
+export const DEFAULT_MAX_EXCHANGES = 5;
 
 /** What the classifier says about one reply (after verify.ts). Labels only, never decisions. */
 export type ReplyLabel = {
@@ -74,5 +79,6 @@ export function newInvitation(standardFee: number, maxFee: number, doNotContact 
     escalationSent: false,
     closingSent: false,
     hasReplied: false,
+    replyCount: 0,
   };
 }

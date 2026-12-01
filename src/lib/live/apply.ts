@@ -1,10 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { events, invitations, messages, type InvitationRow } from "@/lib/db/schema";
 import { transition } from "@/lib/machine/transition";
 import type { Event, Inv, Template } from "@/lib/machine/types";
 import { sendEmail } from "@/lib/mail/send";
-import { renderCreatorEmail, renderEscalation } from "@/lib/templates";
+import { agentActionText, renderCreatorEmail, renderEscalation, type ConversationLine } from "@/lib/templates";
 import type { Deps } from "./deps";
 
 export const rowToInv = (r: InvitationRow): Inv => ({
@@ -21,6 +21,7 @@ export const rowToInv = (r: InvitationRow): Inv => ({
   escalationSent: r.escalationSent,
   closingSent: r.closingSent,
   hasReplied: r.hasReplied,
+  replyCount: r.replyCount,
 });
 
 const invToSet = (i: Inv) => ({
@@ -35,6 +36,7 @@ const invToSet = (i: Inv) => ({
   escalationSent: i.escalationSent,
   closingSent: i.closingSent,
   hasReplied: i.hasReplied,
+  replyCount: i.replyCount,
   updatedAt: new Date(),
 });
 
@@ -47,6 +49,9 @@ export const ctxOf = (r: InvitationRow) => ({
   campaign: r.campaign,
   deliverables: r.deliverables,
   postDeadline: r.postDeadline,
+  niche: r.niche,
+  platform: r.platform,
+  engagementRate: r.engagementRate,
 });
 
 /** Sends one creator email through the single send path and records it. Returns false if it was blocked or failed. */
@@ -98,7 +103,7 @@ export async function sendToCreator(
  */
 export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Event, replyText = ""): Promise<Inv> {
   const before = rowToInv(row);
-  const { next, actions } = transition(before, ev);
+  const { next, actions } = transition(before, ev, { maxExchanges: deps.maxExchanges });
   await db.update(invitations).set(invToSet(next)).where(and(eq(invitations.runId, row.runId), eq(invitations.id, row.id)));
   if (next.state !== before.state) await logEvent(db, row.runId, row.id, "state_changed", { from: before.state, to: next.state, agreedFee: next.agreedFee });
   if (next.doNotContact && !before.doNotContact) await logEvent(db, row.runId, row.id, "opt_out");
@@ -110,6 +115,14 @@ export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Eve
       const r = await sendToCreator(db, deps, { ...row, threadId }, a.template, a.fee, { next, closingSentBefore: before.closingSent });
       if (r.threadId) threadId = r.threadId;
     } else {
+      // The human gets a summary of the whole conversation, rebuilt from what really happened (events), not from a model.
+      const history = await db.select().from(events).where(and(eq(events.runId, row.runId), eq(events.invitationId, row.id))).orderBy(asc(events.id));
+      const conversation: ConversationLine[] = [];
+      for (const e of history) {
+        const d = e.data as { kind?: string; fee?: number; text?: string };
+        if (e.type === "email_sent" && d.kind && d.kind !== "holding") conversation.push({ who: "Agent", text: agentActionText(d.kind, d.fee) });
+        if (e.type === "reply_received" && d.text) conversation.push({ who: "Creator", text: d.text });
+      }
       const rendered = renderEscalation({
         inviteId: row.id,
         creatorName: row.creatorName,
@@ -118,6 +131,10 @@ export async function applyEvent(db: Db, deps: Deps, row: InvitationRow, ev: Eve
         replyText,
         offeredFee: next.offeredFee,
         maxFee: row.maxFee,
+        standardFee: row.standardFee,
+        exchanges: next.replyCount,
+        conversation,
+        link: process.env.APP_URL && !process.env.APP_URL.includes('localhost') ? `${process.env.APP_URL}/?run=${row.runId}` : undefined,
       });
       const res = await sendEmail(deps.provider, {
         audience: "manager",

@@ -34,7 +34,9 @@ export async function POST(req: Request) {
       return json({ ok: false, runId, errors: parsed.errors, emails: [] }, 422);
     }
 
-    const runId = await createRun(db, deps, { ...parsed, filename: "upload.xlsx", hash });
+    const runId = await createRun(db, deps, { ...parsed, filename: "upload.xlsx", hash, hold: input.hold });
+    // With hold, the manager reviews the email drafts first and nothing is sent until they approve.
+    if (input.hold) return json({ ok: true, runId, status: "DRAFT", invitations: parsed.invitations.length });
     const tick = await runTick(db, deps, { runId });
     return json({ ok: true, runId, status: "ACTIVE", invitations: parsed.invitations.length, tick });
   } catch (e) {

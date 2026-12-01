@@ -235,3 +235,55 @@ describe("timers (R11)", () => {
     expect(t(inv0({ state: "CONFIRMED" }), "force_close").next.state).toBe("CONFIRMED");
   });
 });
+
+describe("cutoff after too many back-and-forth messages", () => {
+  const talk = (i: Inv, fee: number) => send(i, reply("counter", fee));
+
+  it("five replies that keep haggling inside the budget escalate to a human on the fifth", () => {
+    let i = inv0();
+    for (const fee of [11000, 12000, 13000, 14000]) {
+      const r = talk(i, fee);
+      expect(r.next.state).toBe("PENDING");
+      i = r.next;
+    }
+    const fifth = talk(i, 15000);
+    expect(fifth.next.state).toBe("ESCALATED");
+    expect(fifth.next.replyCount).toBe(5);
+    expect(fifth.actions).toEqual([{ type: "escalate", reason: "long_negotiation" }, { type: "send", template: "holding" }]);
+    // the fifth turn's negotiation step is undone: no new fee was stated
+    expect(fifth.next.offeredFee).toBe(i.offeredFee);
+    expect(fifth.next.agreedFee).toBeNull();
+  });
+
+  it("a clear yes on the fifth reply still confirms the deal", () => {
+    let i = inv0();
+    for (const fee of [11000, 12000, 13000, 14000]) i = talk(i, fee).next;
+    const r = send(i, reply("yes"));
+    expect(r.next).toMatchObject({ state: "CONFIRMED", agreedFee: 14000 });
+  });
+
+  it("a decline on the fifth reply still closes as a decline", () => {
+    let i = inv0();
+    for (const fee of [11000, 12000, 13000, 14000]) i = talk(i, fee).next;
+    expect(send(i, reply("decline")).next.state).toBe("DECLINED");
+  });
+
+  it("the cutoff is configurable and auto-replies do not count", () => {
+    let i = inv0();
+    i = send(i, reply("auto_reply")).next;
+    expect(i.replyCount).toBe(0);
+    const r = transition(i, { type: "reply", label: reply("counter", 12000) }, { maxExchanges: 1 });
+    expect(r.next.state).toBe("ESCALATED");
+    expect(r.actions[0]).toEqual({ type: "escalate", reason: "long_negotiation" });
+  });
+
+  it("the budget still holds while negotiating up to the cutoff", () => {
+    let i = inv0();
+    for (const fee of [25000, 30000, 40000, 50000, 99999]) {
+      const r = talk(i, fee);
+      for (const a of r.actions) if (a.type === "send" && a.fee !== undefined) expect(a.fee).toBeLessThanOrEqual(16000);
+      i = r.next;
+    }
+    expect(i.offeredFee).toBeLessThanOrEqual(16000);
+  });
+});

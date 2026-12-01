@@ -10,6 +10,8 @@ export type Deps = {
   provider: MailProvider;
   classify: Classifier;
   timers: TimerConfig;
+  /** Creator replies after which an unresolved negotiation goes to a human. */
+  maxExchanges: number;
   /** Address shown as the sender of outbound messages. */
   fromAddress: string;
   /** Reads new replies from the inbox. Absent in fake mode (replies are injected through the simulator instead). */
@@ -42,6 +44,7 @@ export function getDeps(): Deps {
     provider: gmail ? new AllowlistProvider(SmtpMailProvider.fromEnv(), allow) : new FakeMailProvider(),
     classify: makeClassifier({ fallback: false }),
     timers: timerConfigFromEnv(),
+    maxExchanges: Number(process.env.MAX_EXCHANGES) > 0 ? Number(process.env.MAX_EXCHANGES) : 5,
     fromAddress: process.env.GMAIL_SENDER || "outreach@glowleaf.example",
     fetchInbound: gmail ? () => fetchRecent(48) : undefined,
     now: () => new Date(),

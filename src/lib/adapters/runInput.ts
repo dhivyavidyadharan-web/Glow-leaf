@@ -9,7 +9,7 @@ import type { ReplyInput } from "@/lib/campaign";
  * and normalises all of them to an .xlsx buffer so the exact same validator runs on every input.
  */
 
-export type RunInput = { buffer: Buffer; replies: ReplyInput[] } | { error: string; status: 400 | 413 | 415 };
+export type RunInput = { buffer: Buffer; replies: ReplyInput[]; hold: boolean } | { error: string; status: 400 | 413 | 415 };
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -64,7 +64,8 @@ export async function readRunInput(req: Request): Promise<RunInput> {
         }
       }
       if (replies === null) return { error: '"replies" must be a JSON list of { inviteId, text }.', status: 400 };
-      return { buffer: Buffer.from(await file.arrayBuffer()), replies };
+      const holdField = form.get("hold");
+      return { buffer: Buffer.from(await file.arrayBuffer()), replies, hold: holdField === "true" || holdField === "1" };
     }
 
     const text = await req.text();
@@ -84,11 +85,11 @@ export async function readRunInput(req: Request): Promise<RunInput> {
     const b64 = pick(o, "file", "xlsx", "fileBase64", "file_base64", "roster");
     if (typeof b64 === "string") {
       const buf = Buffer.from(b64.replace(/^data:[^,]*,/, ""), "base64");
-      return { buffer: buf, replies };
+      return { buffer: buf, replies, hold: o.hold === true };
     }
     const creators = pick(o, "creators", "Creators");
     const invitations = pick(o, "invitations", "Invitations");
-    if (Array.isArray(creators) && Array.isArray(invitations)) return { buffer: await sheetBuffer(creators, invitations), replies };
+    if (Array.isArray(creators) && Array.isArray(invitations)) return { buffer: await sheetBuffer(creators, invitations), replies, hold: o.hold === true };
     return { error: 'Send { "creators": [...], "invitations": [...] } or a base64 .xlsx in "file".', status: 400 };
   } catch {
     return { error: "The request could not be read.", status: 400 };

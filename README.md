@@ -12,6 +12,26 @@ and reports back **once**, with every invitation confirmed or clearly accounted 
 - **Live app:** open the Vercel URL (no login). Click **Run simulated campaign** (15 creators, 20 tricky replies) or upload a roster `.xlsx`.
 - **Test API:** `POST /api/run` (see the contract below). It runs a whole campaign on a virtual clock against a fake mailbox, so nothing is really sent.
 
+## It runs by itself
+There is **no approval step**. Upload the Excel file and the agent does everything: reads the sheet, emails every creator at the standard fee, reads each reply,
+negotiates within the approved budget, closes deals and declines, sends reminders, and reports back once. A human is pulled in only for cases the agent should
+not decide alone:
+
+- exclusivity, ad reuse, extra deliverables or a new deadline, or a question it cannot answer;
+- **a negotiation that goes back and forth too long.** After **5 creator replies** without a settled outcome the agent stops (a clear yes or no on the 5th still
+  closes normally). Change it with `MAX_EXCHANGES`.
+
+When it hands over, the manager gets `ESCALATION [INV-xxx]` with **a summary of the whole conversation**: why it was escalated, the budget, how many replies,
+and a numbered timeline of what the agent offered and what the creator said (rebuilt from the saved record, never written by a model). The creator only gets a neutral
+holding reply. On the dashboard the manager can **offer a fee inside the approved range**, **hand it back to the agent**, or **close it**, and leave **feedback**.
+The agent then continues (and closes the deal itself once the creator says yes). The approved max can never be exceeded, not even by a human decision here.
+
+## Test it without typing anything
+`test-data/Glowleaf_Mock_Roster.xlsx` has 12 creators with niche, platform, followers, engagement rate, average reel views and the budget per reel
+(`standard_fee` is the first offer, `max_fee` the ceiling). Click **Run the mock roster hands-free**: the agent reads the sheet, emails everyone, and simulated
+creators reply on their own (say yes, haggle above the max, ask for exclusivity, ask to be removed, keep negotiating until the cutoff, stay silent...) until every
+invitation is settled and the summary is sent. Invitations are personalised only with facts from the sheet (for example "your 4.8% engagement"), never invented.
+
 ## Architecture
 
 ```mermaid
@@ -70,6 +90,7 @@ INV-004 | ESCALATED | -
 | R5 | Ask at or below standard: the offer stays at standard; never go lower |
 | R6 / R7 | Accepting the fee on the table is a yes. A deal needs a clear yes to a specific fee. "Sounds good" counts only if our last email stated exactly one fee |
 | R8 / R9 | Exclusivity, ad reuse, extra deliverables, a new deadline, or an unanswerable question: one ESCALATION to the manager, negotiation stops |
+| Cutoff | After 5 creator replies without a settled outcome: ESCALATION with a summary of the whole conversation (a clear yes or no on the 5th still closes) |
 | R10 | Unclear: one clarification, then treated as a no |
 | R11 | No reply: one reminder at 45 min, NO_RESPONSE at 90, force-close at 105 (hard deadline 120) |
 | R12 | Opt-out: do-not-contact, nothing is sent (not even a goodbye), DECLINED |
@@ -114,6 +135,9 @@ Postgres (Neon), so it survives restarts and many serverless invocations. All st
 | `POST /api/upload` | Validate the whole file. Bad file: 422, nothing to creators, one rejection email to the manager. Good file: creates a run and sends the invitations. Same file within a minute returns the existing run |
 | `POST /api/tick` | **Protected** (`x-tick-secret`, constant-time compare; refused if `TICK_SECRET` is unset). Sends pending invites, reads Gmail replies, classifies and processes them, applies timers, sends the summary |
 | `GET /api/runs`, `GET /api/runs/{id}` | List runs; full view of one run (invitations, thread, events, summary) |
+| `POST /api/runs/{id}/autoplay` | Hands-free test: simulated creators reply on their own and the clock moves on; call until `done` |
+| `POST /api/runs/{id}/decision` | Human in the loop for an escalated invitation: `{ inviteId, action: close/offer/continue, fee?, note? }`. The fee must be within standard to max |
+| `POST /api/upload` with `hold: true` | Optional: pause for a human to review the email drafts first. Off by default |
 | `POST /api/runs/{id}/reply` | Simulator: inject a creator reply `{ inviteId, text }` |
 | `POST /api/runs/{id}/advance` | Demo helper: fast-forward the run's clock `{ minutes }` then tick |
 | `POST /api/runs/{id}/tick` | "Run tick now" for one run |

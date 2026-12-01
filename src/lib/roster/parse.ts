@@ -30,6 +30,10 @@ export type ParsedCreator = {
   name: string;
   email: string;
   niche: string | null;
+  platform: string | null;
+  followers: number | null;
+  engagementRate: number | null;
+  avgReelViews: number | null;
   standardFee: number;
   maxFee: number;
   doNotContact: boolean;
@@ -55,7 +59,8 @@ export const MAX_INVITATIONS = 100;
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-const normHeader = (s: string) => norm(s).replace(/(inr|rs|rupees)$/, "");
+/** Drops a trailing currency hint such as "(INR)" or " INR" from a header, but never cuts into a real word like "followers". */
+const normHeader = (s: string) => norm(s.replace(/\(\s*(inr|rs\.?|rupees|₹)\s*\)\s*$/i, "").replace(/\s(inr|rupees)\s*$/i, ""));
 
 type Field = { key: string; required: boolean; aliases: string[] };
 
@@ -69,6 +74,10 @@ const CREATOR_FIELDS: Field[] = [
   { key: "name", required: true, aliases: ["name", "creatorname", "fullname"] },
   { key: "email", required: true, aliases: ["email", "emailaddress", "creatoremail", "emailid", "mail"] },
   { key: "niche", required: false, aliases: ["niche", "category", "vertical"] },
+  { key: "platform", required: false, aliases: ["platform", "channel", "socialplatform"] },
+  { key: "followers", required: false, aliases: ["followers", "followercount", "subscribers"] },
+  { key: "engagement_rate", required: false, aliases: ["engagementrate", "engagement", "engagementpercent", "er"] },
+  { key: "avg_reel_views", required: false, aliases: ["avgreelviews", "averagereelviews", "avgviews", "reelviews"] },
   { key: "standard_fee", required: true, aliases: ["standardfee", "standardrate", "basefee", "minfee", "fee"] },
   { key: "max_fee", required: true, aliases: ["maxfee", "maximumfee", "maxbudget", "maxrate", "approvedmaxfee"] },
   { key: "do_not_contact", required: false, aliases: ["donotcontact", "dnc", "optout", "optedout"] },
@@ -134,6 +143,30 @@ export function parseDate(v: CellValue): string | null {
     return mon ? ymd(+m[3], mon, +m[1]) : null;
   }
   return null;
+}
+
+/** Optional audience numbers: "120000", "120,000", "120k", "1.2M". Anything unreadable is ignored (never a hard error). */
+export function parseCount(v: CellValue): number | null {
+  const p = primitive(v);
+  if (typeof p === "number") return Number.isFinite(p) && p >= 0 ? Math.round(p) : null;
+  const m = asText(v).replace(/,/g, "").match(/^(\d+(?:\.\d+)?)\s*([kKmM])?$/);
+  if (!m) return null;
+  return Math.round(Number(m[1]) * (m[2] ? (m[2].toLowerCase() === "k" ? 1_000 : 1_000_000) : 1));
+}
+
+/** Engagement as a percent with one decimal: "4.8%", 4.8, or an Excel percentage cell stored as 0.048. */
+export function parseRate(v: CellValue): number | null {
+  const p = primitive(v);
+  let n: number;
+  if (typeof p === "number") n = p <= 1 ? p * 100 : p;
+  else {
+    const t = asText(v).replace(/,/g, "");
+    const m = t.match(/^(\d+(?:\.\d+)?)\s*(%)?$/);
+    if (!m) return null;
+    n = Number(m[1]);
+    if (!m[2] && n <= 1) n *= 100;
+  }
+  return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 10) / 10 : null;
 }
 
 function parseBool(v: CellValue): boolean {
@@ -280,6 +313,10 @@ export async function parseRoster(buffer: Buffer | ArrayBuffer | Uint8Array): Pr
         name,
         email,
         niche: asText(get("niche")) || null,
+        platform: asText(get("platform")) || null,
+        followers: parseCount(get("followers")),
+        engagementRate: parseRate(get("engagement_rate")),
+        avgReelViews: parseCount(get("avg_reel_views")),
         standardFee: fees.standard_fee!,
         maxFee: fees.max_fee!,
         doNotContact: parseBool(get("do_not_contact")),

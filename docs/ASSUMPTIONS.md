@@ -19,6 +19,13 @@ The course master prompt is the source of truth. Items marked **CHANGED** replac
   interface, so OAuth could be swapped back in later. `scripts/test-mail.mts` checks the credentials.
 - **CHANGED — no login anywhere.** Only `/api/tick` needs `x-tick-secret`.
 
+- **ADDED - fully automatic, human only at a cutoff.** No approval step by default. After 5 creator replies without a settled outcome the agent escalates
+  (`MAX_EXCHANGES`). The manager receives a conversation summary and can close, offer a fee between standard and the approved max, hand back to the agent, and leave
+  feedback. Feedback is stored and shown in Insights as advice for the manager; it does not change rules or fees by itself.
+- **ADDED - optional creator data.** `platform`, `followers`, `engagement_rate`, `avg_reel_views` are read when present and used only to personalise emails with
+  facts from the sheet (never follower counts, to keep amounts out of the email).
+- **ADDED - optional draft review.** `hold: true` pauses a run until a human approves the drafts. Off by default.
+
 ## Interpretations I chose (safest reading)
 - Stack deviations: Excel is read with `exceljs` (already installed, same job as SheetJS); Gmail uses `nodemailer` (SMTP) and `imapflow` (IMAP)
   instead of the `googleapis` OAuth package; code lives under `src/` (Next.js `src` dir) rather than the repo root.

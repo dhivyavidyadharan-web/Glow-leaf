@@ -7,7 +7,7 @@ import type { MailProvider } from "@/lib/mail/MailProvider";
 import { sendEmail } from "@/lib/mail/send";
 import type { ParsedCreator, ParsedInvitation } from "@/lib/roster/parse";
 import { buildSummaryLines } from "@/lib/summary";
-import { renderCreatorEmail, renderEscalation, renderSummary, type CreatorCtx } from "@/lib/templates";
+import { agentActionText, renderCreatorEmail, renderEscalation, renderSummary, type ConversationLine, type CreatorCtx } from "@/lib/templates";
 
 /**
  * Runs a whole campaign synchronously on a virtual clock against a mailbox. Used by /api/run, the dashboard demo and tests.
@@ -48,11 +48,11 @@ export type CampaignResult = {
   events: CampaignEvent[];
 };
 
-type Runtime = { p: ParsedInvitation; c: ParsedCreator; inv: Inv; threadId: string | null; lastReply: string; guardrails: Set<string> };
+type Runtime = { p: ParsedInvitation; c: ParsedCreator; inv: Inv; threadId: string | null; lastReply: string; guardrails: Set<string>; thread: ConversationLine[] };
 
 export async function runCampaign(
   input: { creators: ParsedCreator[]; invitations: ParsedInvitation[]; replies?: ReplyInput[] },
-  opts: { classify: Classifier; timers?: TimerConfig; provider?: MailProvider },
+  opts: { classify: Classifier; timers?: TimerConfig; provider?: MailProvider; maxExchanges?: number },
 ): Promise<CampaignResult> {
   const cfg = opts.timers ?? DEFAULT_TIMERS;
   const provider = opts.provider ?? new FakeMailProvider();
@@ -63,7 +63,7 @@ export async function runCampaign(
   const byCreator = new Map(input.creators.map((c) => [c.creatorId, c]));
   const runtimes: Runtime[] = input.invitations.map((p) => {
     const c = byCreator.get(p.creatorId)!;
-    return { p, c, inv: newInvitation(c.standardFee, c.maxFee, c.doNotContact), threadId: null, lastReply: "", guardrails: new Set() };
+    return { p, c, inv: newInvitation(c.standardFee, c.maxFee, c.doNotContact), threadId: null, lastReply: "", guardrails: new Set(), thread: [] };
   });
   const byId = new Map(runtimes.map((r) => [r.p.inviteId, r]));
 
@@ -73,6 +73,9 @@ export async function runCampaign(
     campaign: r.p.campaign,
     deliverables: r.p.deliverables,
     postDeadline: r.p.postDeadline,
+    niche: r.c.niche,
+    platform: r.c.platform,
+    engagementRate: r.c.engagementRate,
   });
 
   async function sendToCreator(r: Runtime, t: number, template: Parameters<typeof renderCreatorEmail>[0], fee: number | undefined, before: Inv) {
@@ -92,6 +95,7 @@ export async function runCampaign(
     });
     if (res.sent) {
       r.threadId = res.result.threadId;
+      r.thread.push({ who: "Agent", text: agentActionText(template, fee) });
       emails.push({ to: r.c.email, ...rendered, kind: template, inviteId: r.p.inviteId, audience: "creator", atMinute: t });
       log(t, r.p.inviteId, "email_sent", { kind: template, fee });
     } else {
@@ -113,6 +117,9 @@ export async function runCampaign(
           replyText: r.lastReply,
           offeredFee: r.inv.offeredFee,
           maxFee: r.c.maxFee,
+          standardFee: r.c.standardFee,
+          exchanges: r.inv.replyCount,
+          conversation: r.thread,
         });
         const res = await sendEmail(provider, {
           audience: "manager",
@@ -132,7 +139,7 @@ export async function runCampaign(
 
   async function apply(r: Runtime, ev: Event, t: number) {
     const before = r.inv;
-    const { next, actions } = transition(before, ev);
+    const { next, actions } = transition(before, ev, { maxExchanges: opts.maxExchanges });
     r.inv = next;
     if (next.state !== before.state) log(t, r.p.inviteId, "state_changed", { from: before.state, to: next.state, agreedFee: next.agreedFee });
     if (next.doNotContact && !before.doNotContact) {
@@ -183,6 +190,7 @@ export async function runCampaign(
         }
         const label = labels.get(x)!;
         r.lastReply = x.text;
+        r.thread.push({ who: "Creator", text: x.text });
         log(x.at, x.inviteId, "reply_received", { text: x.text });
         log(x.at, x.inviteId, "classified", { ...label });
         await apply(r, { type: "reply", label }, x.at);

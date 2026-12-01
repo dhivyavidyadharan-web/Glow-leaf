@@ -32,7 +32,7 @@ export default function Dashboard() {
   const [result, setResult] = useState<Result | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [tab, setTab] = useState<"demo" | "live" | "insights">("demo");
+  const [tab, setTab] = useState<"demo" | "live" | "insights">("live");
 
   async function handle(res: Response) {
     const json = await res.json().catch(() => null);
@@ -83,7 +83,7 @@ export default function Dashboard() {
       </header>
 
       <nav className="mb-6 flex gap-2 border-b border-neutral-200 text-sm">
-        {([["demo", "Simulated demo"], ["live", "Live run"], ["insights", "Insights"]] as const).map(([k, label]) => (
+        {([["live", "Campaign dashboard"], ["demo", "Quick demo"], ["insights", "Insights"]] as const).map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-2 ${tab === k ? "border-[#2f7d4f] font-medium text-[#2f7d4f]" : "border-transparent text-neutral-600"}`}>
             {label}
           </button>

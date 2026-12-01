@@ -1,4 +1,4 @@
-import { type Action, type Event, type Inv, isTerminal } from "./types";
+import { type Action, type Event, type Inv, DEFAULT_MAX_EXCHANGES, isTerminal } from "./types";
 
 /**
  * (invitation, event) -> { next, actions }. Pure and deterministic.
@@ -14,7 +14,7 @@ function assertSafe(next: Inv, actions: Action[]): void {
   if (next.offeredFee < next.standardFee) throw new FeeCapError(`Offer ${next.offeredFee} is below standard_fee ${next.standardFee}`);
 }
 
-export function transition(inv: Inv, ev: Event): { next: Inv; actions: Action[] } {
+export function transition(inv: Inv, ev: Event, opts: { maxExchanges?: number } = {}): { next: Inv; actions: Action[] } {
   const next: Inv = { ...inv };
   const actions: Action[] = [];
   const done = () => {
@@ -56,6 +56,7 @@ export function transition(inv: Inv, ev: Event): { next: Inv; actions: Action[] 
   if (isTerminal(inv.state)) return done(); // stored by the caller, changes nothing
   if (l.intent === "auto_reply") return done(); // out-of-office: not a real reply, timers keep running
   next.hasReplied = true;
+  next.replyCount = inv.replyCount + 1;
 
   // R8 / R9: exclusivity, ad reuse, other out-of-brief asks -> human. Overrides a simultaneous fee ask.
   if (l.escalation) {
@@ -115,6 +116,9 @@ export function transition(inv: Inv, ev: Event): { next: Inv; actions: Action[] 
     return restate(ask); // R2: within max -> restate and wait for a clear yes
   };
 
+  // Remember where this turn started, so the cutoff below can undo this turn's negotiation step.
+  const snapshot = { ...next };
+
   switch (l.intent) {
     case "decline":
       decline();
@@ -130,6 +134,22 @@ export function transition(inv: Inv, ev: Event): { next: Inv; actions: Action[] 
       break;
     default:
       unclear();
+  }
+
+  // Cutoff: after N creator replies and still no settled outcome, the agent stops and a human takes over
+  // (with a summary of the whole conversation). A clear yes or no on the Nth reply still closes normally.
+  if (!isTerminal(next.state) && next.replyCount >= (opts.maxExchanges ?? DEFAULT_MAX_EXCHANGES)) {
+    Object.assign(next, snapshot);
+    actions.length = 0;
+    next.state = "ESCALATED";
+    if (!inv.escalationSent) {
+      next.escalationSent = true;
+      actions.push({ type: "escalate", reason: "long_negotiation" });
+    }
+    if (!inv.closingSent) {
+      next.closingSent = true;
+      actions.push({ type: "send", template: "holding" });
+    }
   }
   return done();
 }

@@ -14,7 +14,8 @@
     "db:migrate": "drizzle-kit migrate",
     "eval": "tsx src/lib/ai/__evals__/run.ts",
     "make:test-data": "tsx scripts/make-test-data.ts",
-    "db:check": "tsx scripts/check-db.ts"
+    "db:check": "tsx scripts/check-db.ts",
+    "make:mock": "tsx scripts/make-mock-roster.mts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

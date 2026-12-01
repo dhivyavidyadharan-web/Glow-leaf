@@ -6,8 +6,9 @@ import { isTerminal } from "@/lib/machine/types";
 import type { ParsedCreator, ParsedInvitation, RosterError } from "@/lib/roster/parse";
 import { sendEmail } from "@/lib/mail/send";
 import { buildSummaryLines } from "@/lib/summary";
-import { creatorSubject, renderRejection } from "@/lib/templates";
-import { logEvent } from "./apply";
+import { creatorSubject, renderCreatorEmail, renderRejection } from "@/lib/templates";
+import { ctxOf, logEvent, rowToInv, sendToCreator } from "./apply";
+import { buildScorecard } from "./scorecard";
 import type { Deps } from "./deps";
 
 export const fileHash = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
@@ -27,7 +28,7 @@ export async function findRecentRun(db: Db, hash: string, now: Date) {
 export async function createRun(
   db: Db,
   deps: Deps,
-  input: { creators: ParsedCreator[]; invitations: ParsedInvitation[]; managerEmails: string[]; filename: string; hash: string },
+  input: { creators: ParsedCreator[]; invitations: ParsedInvitation[]; managerEmails: string[]; filename: string; hash: string; hold?: boolean },
 ): Promise<string> {
   const now = deps.now();
   const byCreator = new Map(input.creators.map((c) => [c.creatorId, c]));
@@ -37,7 +38,8 @@ export async function createRun(
       .values({
         filename: input.filename,
         fileHash: input.hash,
-        status: "ACTIVE",
+        // "DRAFT" = the manager reviews the email drafts first; nothing is sent until they approve.
+        status: input.hold ? ("DRAFT" as const) : ("ACTIVE" as const),
         managerEmails: [...new Set(input.invitations.map((i) => i.managerEmail))],
         createdAt: now,
         hardDeadlineAt: new Date(now.getTime() + deps.timers.hardDeadlineMin * 60_000),
@@ -54,6 +56,10 @@ export async function createRun(
           creatorName: c.name,
           creatorEmail: c.email,
           niche: c.niche,
+          platform: c.platform,
+          followers: c.followers,
+          engagementRate: c.engagementRate,
+          avgReelViews: c.avgReelViews,
           standardFee: c.standardFee,
           maxFee: c.maxFee,
           campaign: p.campaign,
@@ -68,7 +74,7 @@ export async function createRun(
         };
       }),
     );
-    await logEvent(tx, run.id, null, "run_created", { invitations: input.invitations.length });
+    await logEvent(tx, run.id, null, "run_created", { invitations: input.invitations.length, awaitingApproval: !!input.hold });
     for (const p of input.invitations) {
       if (byCreator.get(p.creatorId)!.doNotContact) await logEvent(tx, run.id, p.inviteId, "skipped_do_not_contact");
     }
@@ -130,6 +136,97 @@ export async function simulateReply(db: Db, deps: Deps, runId: string, inviteId:
   return { ok: true as const };
 }
 
+/** The manager approved the drafts: the run goes live and its clock starts now. */
+export async function approveRun(db: Db, deps: Deps, runId: string) {
+  const now = deps.now();
+  const done = await db
+    .update(runs)
+    .set({ status: "ACTIVE", createdAt: now, hardDeadlineAt: new Date(now.getTime() + deps.timers.hardDeadlineMin * 60_000) })
+    .where(and(eq(runs.id, runId), eq(runs.status, "DRAFT")))
+    .returning({ id: runs.id });
+  if (!done.length) return { ok: false as const, error: "This run is not waiting for approval." };
+  await logEvent(db, runId, null, "drafts_approved");
+  return { ok: true as const };
+}
+
+export type Decision = { action: "close" | "offer" | "continue"; fee?: number; note?: string };
+
+/**
+ * A human takes over an escalated invitation. They can close it, offer a fee inside the approved range, or hand it back to the agent,
+ * and leave feedback. The budget still holds: the fee must be between the standard fee and the approved max.
+ */
+export async function managerDecision(db: Db, deps: Deps, runId: string, inviteId: string, d: Decision) {
+  return db.transaction(async (tx) => {
+    const t = tx as unknown as Db;
+    const [row] = await t.select().from(invitations).where(and(eq(invitations.runId, runId), eq(invitations.id, inviteId))).for("update");
+    if (!row) return { ok: false as const, error: `No invitation ${inviteId} in this run.` };
+    if (row.state !== "ESCALATED") return { ok: false as const, error: "Only escalated invitations are waiting for a human decision." };
+    const now = deps.now();
+    const note = (d.note ?? "").trim().slice(0, 2000);
+
+    let fee = row.offeredFee;
+    if (d.action === "offer") {
+      const f = Number(d.fee);
+      if (!Number.isInteger(f) || f < row.standardFee || f > row.maxFee) {
+        return { ok: false as const, error: `The fee must be a whole number between ${row.standardFee} and ${row.maxFee} (standard and approved max).` };
+      }
+      fee = f;
+    } else if (d.action !== "close" && d.action !== "continue") {
+      return { ok: false as const, error: 'The action must be "close", "offer" or "continue".' };
+    }
+
+    if (note) await logEvent(t, runId, inviteId, "manager_feedback", { note, action: d.action });
+
+    if (d.action === "close") {
+      await t.update(invitations).set({ state: "DECLINED", updatedAt: now }).where(and(eq(invitations.runId, runId), eq(invitations.id, inviteId)));
+      await logEvent(t, runId, inviteId, "state_changed", { from: "ESCALATED", to: "DECLINED", by: "manager" });
+      return { ok: true as const };
+    }
+
+    // Hand it back to the agent: reopen, restart this invitation's clock, and tell the creator the fee on the table.
+    const reopened = { ...row, state: "PENDING" as const, offeredFee: fee, lastStatedFee: fee, replyCount: 0, escalationSent: false, closingSent: false };
+    await t
+      .update(invitations)
+      .set({ state: "PENDING", offeredFee: fee, lastStatedFee: fee, replyCount: 0, escalationSent: false, closingSent: false, reopenedAt: now, updatedAt: now })
+      .where(and(eq(invitations.runId, runId), eq(invitations.id, inviteId)));
+    await t.update(runs).set({ status: "ACTIVE" }).where(and(eq(runs.id, runId), eq(runs.status, "COMPLETED")));
+    await logEvent(t, runId, inviteId, "state_changed", { from: "ESCALATED", to: "PENDING", by: "manager", fee });
+    await sendToCreator(t, deps, reopened, "restate_fee", fee, { next: rowToInv(reopened), closingSentBefore: false });
+    return { ok: true as const };
+  });
+}
+
+const TEMPLATE_INFO: { kind: "invite" | "restate_fee" | "counter_max" | "clarify" | "reminder" | "deal_confirmed" | "polite_no" | "holding"; when: string }[] = [
+  { kind: "invite", when: "First email to every creator, at the standard fee." },
+  { kind: "restate_fee", when: "Creator asks for more than standard but within the max: we restate that fee and wait for a clear yes." },
+  { kind: "counter_max", when: "Creator asks above the max: one counter at exactly the approved max." },
+  { kind: "clarify", when: "Reply is unclear: one clarification, stating our fee." },
+  { kind: "reminder", when: "No reply after 45 minutes: one reminder." },
+  { kind: "deal_confirmed", when: "Creator clearly said yes to a specific fee." },
+  { kind: "polite_no", when: "Creator declines, asks above the max twice, or stays unclear." },
+  { kind: "holding", when: "Exclusivity, ad reuse or another out-of-brief ask: a neutral holding reply while the manager decides." },
+];
+
+/** What will be (or was) sent: the invitation for every creator, plus an example of every other template. */
+export async function getDrafts(db: Db, runId: string) {
+  const rows = await db.select().from(invitations).where(eq(invitations.runId, runId)).orderBy(asc(invitations.position));
+  const invites = rows.map((r) => ({
+    inviteId: r.id,
+    to: r.creatorEmail,
+    creatorName: r.creatorName,
+    willSend: !r.doNotContact,
+    standardFee: r.standardFee,
+    maxFee: r.maxFee,
+    ...renderCreatorEmail("invite", ctxOf(r), r.standardFee),
+  }));
+  const sample = rows.find((r) => !r.doNotContact) ?? rows[0];
+  const fee = (k: string) => (k === "counter_max" ? sample.maxFee : k === "polite_no" || k === "holding" ? undefined : sample.standardFee);
+  const templates = sample
+    ? TEMPLATE_INFO.map((t) => ({ kind: t.kind, when: t.when, example: `${sample.id} · ${sample.creatorName}`, ...renderCreatorEmail(t.kind, ctxOf(sample), fee(t.kind)) }))
+    : [];
+  return { invites, templates };
+}
+
 /** Demo helper: moves the run's clock forward by shifting its start time back, so reminders and cut-offs can be shown in seconds. */
 export async function advanceRun(db: Db, runId: string, minutes: number) {
   const m = Math.max(0, Math.min(500, Math.round(minutes)));
@@ -154,14 +251,19 @@ export async function getRunView(db: Db, runId: string, now = new Date()) {
   const msgs = await db.select().from(messages).where(eq(messages.runId, runId)).orderBy(asc(messages.createdAt));
   const evs = await db.select().from(events).where(eq(events.runId, runId)).orderBy(asc(events.id));
   const allDone = invs.length > 0 && invs.every((i) => isTerminal(i.state));
+  const view = invs.map((i) => ({
+    ...i,
+    messages: msgs.filter((m) => m.invitationId === i.id).map((m) => ({ id: m.id, direction: m.direction, kind: m.kind, to: m.toEmail, from: m.fromEmail, subject: m.subject, body: m.body, at: m.createdAt, processed: !!m.processedAt })),
+    events: evs.filter((e) => e.invitationId === i.id).map((e) => ({ type: e.type, data: e.data as Record<string, unknown>, at: e.createdAt })),
+  }));
+  const runMessages = msgs.filter((m) => !m.invitationId).map((m) => ({ id: m.id, direction: m.direction, kind: m.kind, to: m.toEmail, subject: m.subject, body: m.body, at: m.createdAt }));
+  const scorecard = run.status === "DRAFT" ? [] : buildScorecard({ invitations: view, runMessages, settled: allDone });
   return {
     run: { ...run, elapsedMin: Math.max(0, Math.round((now.getTime() - run.createdAt.getTime()) / 60000)), allSettled: allDone },
+    scorecard,
+    runMessages,
     summary: allDone ? buildSummaryLines(invs.map((i) => ({ inviteId: i.id, state: i.state, agreedFee: i.agreedFee }))).join("\n") : null,
-    invitations: invs.map((i) => ({
-      ...i,
-      messages: msgs.filter((m) => m.invitationId === i.id).map((m) => ({ id: m.id, direction: m.direction, kind: m.kind, to: m.toEmail, from: m.fromEmail, subject: m.subject, body: m.body, at: m.createdAt, processed: !!m.processedAt })),
-      events: evs.filter((e) => e.invitationId === i.id).map((e) => ({ type: e.type, data: e.data, at: e.createdAt })),
-    })),
+    invitations: view,
     runEvents: evs.filter((e) => !e.invitationId).map((e) => ({ type: e.type, data: e.data, at: e.createdAt })),
   };
 }
@@ -180,6 +282,8 @@ export async function getInsights(db: Db) {
   for (const e of evs) if (e.type === "escalated") escalations[String((e.data as { reason?: string }).reason ?? "other")] = (escalations[String((e.data as { reason?: string }).reason ?? "other")] ?? 0) + 1;
   const replied = terminal.filter((i) => i.hasReplied).length;
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null);
+  const fbRows = await db.select().from(events).where(eq(events.type, "manager_feedback")).orderBy(desc(events.id)).limit(5);
+  const feedback = fbRows.map((e) => ({ inviteId: e.invitationId, note: String((e.data as { note?: string }).note ?? ""), action: String((e.data as { action?: string }).action ?? ""), at: e.createdAt }));
 
   const advice: string[] = [];
   if (terminal.length < 5) advice.push("Not enough finished invitations yet. Patterns appear after a few runs.");
@@ -200,6 +304,7 @@ export async function getInsights(db: Db) {
     }
     const noReply = pct(by("NO_RESPONSE"), terminal.length)!;
     if (noReply >= 30) advice.push(`${noReply}% of creators never replied. Consider sending the reminder earlier or checking the email addresses.`);
+    if (feedback.length) advice.push(`${feedback.length} recent manager note${feedback.length === 1 ? "" : "s"} recorded. Latest: "${feedback[0].note.slice(0, 120)}"`);
     const topEsc = Object.entries(escalations).sort((a, b) => b[1] - a[1])[0];
     if (topEsc) advice.push(`The most common reason for human review is "${topEsc[0]}". Consider agreeing a standard policy for it.`);
   }
@@ -210,6 +315,7 @@ export async function getInsights(db: Db) {
     counters: { used: countered.length, accepted: countersWon, acceptedRate: pct(countersWon, countered.length) },
     avgAgreedVsStandard: confirmed.length ? Math.round((confirmed.reduce((a, i) => a + i.agreedFee! / i.standardFee, 0) / confirmed.length) * 100) : null,
     escalations,
+    feedback,
     advice,
     note: "These insights are advice only. They never change a fee, a limit or a rule.",
   };

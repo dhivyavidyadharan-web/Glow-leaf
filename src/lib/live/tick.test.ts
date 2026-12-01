@@ -12,7 +12,7 @@ import { parseRoster } from "@/lib/roster/parse";
 import { adapterBuffer } from "@/lib/testHelpers";
 import { DEFAULT_TIMERS } from "@/lib/machine/types";
 import type { Deps } from "./deps";
-import { advanceRun, createRun, fileHash, findRecentRun, getInsights, getRunView, rejectRun, simulateReply } from "./runs";
+import { advanceRun, approveRun, createRun, fileHash, findRecentRun, getDrafts, getInsights, getRunView, rejectRun, simulateReply } from "./runs";
 import { runTick } from "./tick";
 
 let db: Db;
@@ -25,7 +25,7 @@ beforeEach(async () => {
   await migrate(d, { migrationsFolder: "./drizzle" });
   db = d as unknown as Db;
   provider = new FakeMailProvider();
-  deps = { provider, classify: heuristicClassifier, timers: DEFAULT_TIMERS, fromAddress: "glowleaf98@gmail.com", now: () => new Date() };
+  deps = { provider, classify: heuristicClassifier, timers: DEFAULT_TIMERS, maxExchanges: 5, fromAddress: "glowleaf98@gmail.com", now: () => new Date() };
 });
 
 async function start() {
@@ -91,6 +91,9 @@ describe("live tick against a real Postgres (PGlite, real migration)", () => {
 
     // exactly one summary, in the exact format, and the run is closed
     expect(v.run.status).toBe("COMPLETED");
+    // the rubric scorecard, computed from what was really sent, has no failures
+    expect(v.scorecard.filter((s) => s.status === "fail").map((s) => [s.key, s.failures])).toEqual([]);
+    expect(v.scorecard.find((s) => s.key === "negotiation")).toMatchObject({ passed: 15, total: 15 });
     const summaries = provider.sent.filter((m) => m.subject === "Creator outreach summary");
     expect(summaries).toHaveLength(1);
     expect(summaries[0].body.split("\n")).toHaveLength(15);
@@ -102,6 +105,30 @@ describe("live tick against a real Postgres (PGlite, real migration)", () => {
     // escalations: exact subject, once each; opted-out creator got nothing after the invite
     expect(provider.sent.filter((m) => m.subject.startsWith("ESCALATION")).map((m) => m.subject).sort()).toEqual(["ESCALATION [INV-004]", "ESCALATION [INV-010]", "ESCALATION [INV-014]"]);
     expect(provider.sent.filter((m) => m.subject.startsWith("[INV-008]"))).toHaveLength(1);
+  });
+
+
+  it('a draft run sends nothing until the manager approves, then goes live', async () => {
+    const demo = buildDemo();
+    const buf = await adapterBuffer(demo.creators, demo.invitations);
+    const parsed = await parseRoster(buf);
+    if (!parsed.ok) throw new Error('valid roster expected');
+    const runId = await createRun(db, deps, { ...parsed, filename: 'demo.xlsx', hash: fileHash(buf), hold: true });
+    await runTick(db, deps);
+    await runTick(db, deps);
+    expect(provider.sent).toHaveLength(0);
+    expect((await getRunView(db, runId))!.run.status).toBe('DRAFT');
+
+    const drafts = await getDrafts(db, runId);
+    expect(drafts.invites).toHaveLength(15);
+    expect(drafts.templates).toHaveLength(8);
+    expect(drafts.invites.every((d) => d.subject.startsWith('[' + d.inviteId + ']'))).toBe(true);
+
+    expect((await approveRun(db, deps, runId)).ok).toBe(true);
+    expect((await approveRun(db, deps, runId)).ok).toBe(false); // cannot be approved twice
+    await runTick(db, deps);
+    expect(creatorMails()).toHaveLength(15);
+    expect((await getRunView(db, runId))!.run.status).toBe('ACTIVE');
   });
 
   it("processes a duplicate delivery only once", async () => {

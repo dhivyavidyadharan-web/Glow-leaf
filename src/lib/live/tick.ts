@@ -3,7 +3,7 @@ import type { Db } from "@/lib/db";
 import { invitations, messages, runs, type InvitationRow } from "@/lib/db/schema";
 import { ClassifierUnavailable } from "@/lib/classify";
 import { dueTimerEvent } from "@/lib/machine/timing";
-import { isTerminal } from "@/lib/machine/types";
+import { isTerminal, type ReplyLabel } from "@/lib/machine/types";
 import { sendEmail } from "@/lib/mail/send";
 import { buildSummaryLines } from "@/lib/summary";
 import { renderSummary } from "@/lib/templates";
@@ -99,12 +99,23 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
     .where(and(eq(messages.direction, "in"), isNull(messages.processedAt), isNotNull(messages.invitationId), or(isNull(messages.nextAttemptAt), lte(messages.nextAttemptAt, now)), eq(runs.status, "ACTIVE"), runFilter))
     .orderBy(asc(messages.createdAt))
     .limit(100);
+  // Classify several replies at once (they are independent), then apply them one at a time, in order.
+  const labels = new Map<string, ReplyLabel>();
+  const queue = [...unread];
+  await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      for (let u = queue.shift(); u; u = queue.shift()) {
+        try {
+          labels.set(u.messages.id, await deps.classify(u.messages.body, null));
+        } catch (e) {
+          if (!(e instanceof ClassifierUnavailable)) throw e;
+        }
+      }
+    }),
+  );
   for (const { messages: msg } of unread) {
-    let label;
-    try {
-      label = await deps.classify(msg.body, null);
-    } catch (e) {
-      if (!(e instanceof ClassifierUnavailable)) throw e;
+    const label = labels.get(msg.id);
+    if (!label) {
       // The classifier is down: never guess. Retry later with backoff.
       const attempts = msg.attempts + 1;
       await db.update(messages).set({ attempts, nextAttemptAt: new Date(now.getTime() + Math.min(2 ** attempts, 30) * 60_000) }).where(eq(messages.id, msg.id));
@@ -125,10 +136,12 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
 
   // ---- 4. timers ----
   for (const run of await activeRuns()) {
-    const elapsed = (deps.now().getTime() - run.createdAt.getTime()) / 60000;
     const open = await db.select().from(invitations).where(eq(invitations.runId, run.id));
     for (const inv of open) {
       if (isTerminal(inv.state)) continue;
+      // A reopened invitation (a human took over and handed it back) restarts its own clock.
+      const since = inv.reopenedAt && inv.reopenedAt > run.createdAt ? inv.reopenedAt : run.createdAt;
+      const elapsed = (deps.now().getTime() - since.getTime()) / 60000;
       const unreadReplies = await db
         .select({ id: messages.id })
         .from(messages)
@@ -153,6 +166,11 @@ export async function runTick(db: Db, deps: Deps, only?: { runId?: string }): Pr
   for (const run of await activeRuns()) {
     const rows: InvitationRow[] = await db.select().from(invitations).where(eq(invitations.runId, run.id)).orderBy(asc(invitations.position));
     if (!rows.length || !rows.every((r) => isTerminal(r.state))) continue;
+    if (run.summarySentAt) {
+      // Already reported once (a human reopened a case later). The summary is never sent twice.
+      await db.update(runs).set({ status: "COMPLETED" }).where(eq(runs.id, run.id));
+      continue;
+    }
     // Claim under a guard so only one tick can ever send it.
     const claimed = await db
       .update(runs)

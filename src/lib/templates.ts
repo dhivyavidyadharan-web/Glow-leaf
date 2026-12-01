@@ -13,6 +13,10 @@ export type CreatorCtx = {
   campaign: string | null;
   deliverables: string | null;
   postDeadline: string | null;
+  // Optional facts from the roster. Used only to personalise; never invented.
+  niche?: string | null;
+  platform?: string | null;
+  engagementRate?: number | null;
 };
 
 export type Rendered = { subject: string; body: string };
@@ -20,7 +24,7 @@ export type Rendered = { subject: string; body: string };
 /** Every creator email uses this subject, so it always starts with the invite ID and threads cleanly. */
 export const creatorSubject = (inviteId: string) => `[${inviteId}] Collaboration with Glowleaf`;
 
-const SIGN_OFF = "Warm regards,\nMeera\nCreator Partnerships, Glowleaf";
+export const SIGN_OFF = "Warm regards,\nMeera\nCreator Partnerships, Glowleaf";
 const firstName = (n: string) => n.trim().split(/\s+/)[0] || "there";
 const deadlineText = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? formatDateLong(d) : d);
 
@@ -43,6 +47,14 @@ function compose(c: CreatorCtx, lines: { context: string; ask: string; fee?: num
   return { subject: creatorSubject(c.inviteId), body: parts.join("\n\n") };
 }
 
+/** One grounded sentence about why we picked this creator, using only what the roster says. Empty if the roster has nothing. */
+function whyYou(c: CreatorCtx): string {
+  const parts: string[] = [];
+  if (c.niche || c.platform) parts.push(`We have been following your ${c.niche ? c.niche + " " : ""}content${c.platform ? " on " + c.platform : ""}`);
+  if (c.engagementRate) parts.push(parts.length ? `and your ${c.engagementRate}% engagement really stood out` : `Your ${c.engagementRate}% engagement really stood out to us`);
+  return parts.length ? ` ${parts.join(" ")}.` : "";
+}
+
 const REPLY_HINT = 'Just reply "yes" to accept, or tell us the fee you have in mind.';
 
 export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx, fee?: number): Rendered {
@@ -53,7 +65,7 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
   switch (template) {
     case "invite":
       return compose(c, {
-        context: `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.`,
+        context: `I'm Meera from Glowleaf, a skincare brand based in Mumbai. We'd love to collaborate with you${c.campaign ? ` on ${c.campaign}` : ""}.${whyYou(c)}`,
         ask: "Would you be up for it?",
         fee: need(),
         howToReply: REPLY_HINT,
@@ -67,7 +79,7 @@ export function renderCreatorEmail(template: Template | "invite", c: CreatorCtx,
       });
     case "counter_max":
       return compose(c, {
-        context: "Thank you for being upfront about your rate, I really appreciate it.",
+        context: `Thank you for being upfront about your rate, I really appreciate it.${c.engagementRate ? ` Your ${c.engagementRate}% engagement is a big reason we want to work with you, so we have stretched as far as we can.` : ""}`,
         ask: `The most we are able to approve for this collaboration is ${formatINR(need())}. Would that work for you?`,
         fee: fee,
         howToReply: 'Please reply "yes" if you are happy with that.',
@@ -117,7 +129,35 @@ const REASON_TEXT: Record<EscalationReason, string> = {
   ad_reuse: "The creator asked about reusing their content in ads.",
   out_of_brief: "The creator asked for something outside the brief (extra deliverables, a new deadline or a different product).",
   question: "The creator asked a question the system cannot answer.",
+  long_negotiation: "The conversation went back and forth several times without settling, so the agent stopped and handed it to you.",
 };
+
+/** What the agent did, in plain words, for the human's summary. Facts only: the fee comes from the engine's own record. */
+export function agentActionText(kind: string, fee?: number | null): string {
+  const f = fee ? formatINR(fee) : "";
+  switch (kind) {
+    case "invite":
+      return `Sent the invitation at the standard fee of ${f}`;
+    case "restate_fee":
+      return `Restated ${f} and asked for a clear yes`;
+    case "counter_max":
+      return `Countered at the approved maximum of ${f}`;
+    case "clarify":
+      return `Asked for a clear yes or no, restating ${f}`;
+    case "reminder":
+      return "Sent one reminder";
+    case "deal_confirmed":
+      return `Confirmed the deal at ${f}`;
+    case "polite_no":
+      return "Closed the conversation politely";
+    case "holding":
+      return "Sent a neutral holding reply while a human decides";
+    default:
+      return `Sent ${kind}`;
+  }
+}
+
+export type ConversationLine = { who: "Agent" | "Creator"; text: string };
 
 export function renderEscalation(x: {
   inviteId: string;
@@ -127,19 +167,34 @@ export function renderEscalation(x: {
   replyText: string;
   offeredFee: number;
   maxFee: number;
+  standardFee?: number;
+  exchanges?: number;
+  conversation?: ConversationLine[];
+  link?: string;
 }): Rendered {
+  const convo = x.conversation?.length
+    ? x.conversation.map((l, i) => `${i + 1}. ${l.who}: ${l.who === "Creator" ? `"${l.text.replace(/\s+/g, " ").trim()}"` : l.text}`).join("\n")
+    : x.replyText
+        .split("\n")
+        .map((l) => `> ${l}`)
+        .join("\n");
+  const budget =
+    x.standardFee !== undefined
+      ? `Budget: standard ${formatINR(x.standardFee)} · approved maximum ${formatINR(x.maxFee)} · currently on the table ${formatINR(x.offeredFee)}`
+      : `Current offer: ${formatINR(x.offeredFee)} (approved maximum ${formatINR(x.maxFee)})`;
   const body = [
     `Invitation ${x.inviteId} needs your decision.`,
-    REASON_TEXT[x.reason],
+    `Why it was escalated: ${REASON_TEXT[x.reason]}`,
     `Creator: ${x.creatorName} <${x.creatorEmail}>`,
-    `Current offer: ${formatINR(x.offeredFee)} (approved maximum ${formatINR(x.maxFee)})`,
-    "Their message:",
-    x.replyText
-      .split("\n")
-      .map((l) => `> ${l}`)
-      .join("\n"),
-    "Nothing has been agreed or refused. The system has stopped negotiating this invitation and sent the creator a neutral holding reply.",
-  ].join("\n\n");
+    budget,
+    x.exchanges !== undefined ? `Creator replies so far: ${x.exchanges}` : "",
+    "Summary of the conversation:",
+    convo,
+    "Nothing has been agreed or refused. The agent has stopped negotiating this invitation and sent the creator a neutral holding reply.",
+    `What you can do: close it, offer a fee between ${x.standardFee !== undefined ? formatINR(x.standardFee) : "the standard fee"} and ${formatINR(x.maxFee)}, and leave feedback on how the agent should handle it next time${x.link ? `. Open the dashboard: ${x.link}` : ""}.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   return { subject: escalationSubject(x.inviteId), body };
 }
 
