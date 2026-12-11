@@ -29,6 +29,15 @@ export async function POST(req: Request) {
       if (!s.ok) return json({ ok: false, errors: s.errors, emails: [] }, 422);
       settings = s.settings;
     }
+    // Optional: send every creator email to one inbox (for a reviewer who wants to read and answer them). The sheet still names the creators.
+    const rawOverride = input.campaign && typeof input.campaign.creator_email === "string" ? input.campaign.creator_email.trim().toLowerCase() : "";
+    const domain = rawOverride.split("@")[1] ?? "";
+    if (rawOverride && (rawOverride.split("@").length !== 2 || rawOverride.includes(" ") || !domain.includes(".") || domain.endsWith("."))) {
+      return json({ ok: false, errors: [{ code: "INVALID_CREATOR_EMAIL", sheet: "Campaign", row: null, message: `The creator inbox "${rawOverride}" is not a valid email address.` }], emails: [] }, 422);
+    }
+    if (rawOverride && settings && rawOverride === settings.managerEmail) {
+      return json({ ok: false, errors: [{ code: "MANAGER_IS_CREATOR", sheet: "Campaign", row: null, message: "Your own email and the creator inbox are the same. Use a different address for each, so the creator's emails and your notes stay apart." }], emails: [] }, 422);
+    }
     const hash = fileHash(Buffer.concat([input.buffer, Buffer.from(JSON.stringify(input.campaign ?? {}))]));
 
     const existing = await findRecentRun(db, hash, deps.now());
@@ -43,6 +52,7 @@ export async function POST(req: Request) {
       return json({ ok: false, runId, errors: parsed.errors, emails: [] }, 422);
     }
 
+    if (rawOverride) parsed.creators = parsed.creators.map((c) => ({ ...c, email: rawOverride }));
     const runId = await createRun(db, deps, { ...parsed, filename: "upload.xlsx", hash, hold: input.hold, settings: settings ?? undefined });
     // With hold, the manager reviews the email drafts first and nothing is sent until they approve.
     if (input.hold) return json({ ok: true, runId, status: "DRAFT", invitations: parsed.invitations.length });

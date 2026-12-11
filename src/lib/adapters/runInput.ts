@@ -68,7 +68,7 @@ export async function readRunInput(req: Request): Promise<RunInput> {
       if (replies === null) return { error: '"replies" must be a JSON list of { inviteId, text }.', status: 400 };
       const holdField = form.get("hold");
       const campaign: Record<string, unknown> = {};
-      for (const k of ["campaign_name", "go_live", "budget", "max_per_creator", "reels", "posts", "stories", "manager_email"]) {
+      for (const k of ["campaign_name", "go_live", "budget", "max_per_creator", "reels", "posts", "stories", "manager_email", "about", "creator_email"]) {
         const v = form.get(k);
         if (typeof v === "string" && v.trim() !== "") campaign[k] = v;
       }

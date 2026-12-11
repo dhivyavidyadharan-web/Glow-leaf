@@ -32,7 +32,7 @@ export default function Dashboard() {
   const [open, setOpen] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const [insights, setInsights] = useState<Insights | null>(null);
-  const [form, setForm] = useState({ name: "", goLive: "", budget: "", maxPerCreator: "", reels: 1, posts: 0, stories: 0, email: "", about: "" });
+  const [form, setForm] = useState({ name: "", goLive: "", budget: "", maxPerCreator: "", reels: 1, posts: 0, stories: 0, email: "", about: "", creatorEmail: "" });
   const [file, setFile] = useState<File | null>(null);
 
   // ---------- loading ----------
@@ -205,6 +205,7 @@ export default function Dashboard() {
       stories: String(form.stories),
       manager_email: form.email,
       about: form.about,
+      creator_email: form.creatorEmail,
     };
     for (const [k, v] of Object.entries(fields)) if (v !== "") fd.append(k, v);
     const id = await startLive({ method: "POST", body: fd });
@@ -344,6 +345,11 @@ export default function Dashboard() {
               <div className="mt-3">
                 <Field label="Your email" hint="Only used if the agent needs you">
                   <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@brand.com" className="w-full px-3 py-2 text-sm" />
+                </Field>
+              </div>
+              <div className="mt-3">
+                <Field label="Send creator emails to (optional)" hint="Leave empty to email the addresses in your sheet. Type an inbox here to receive every creator email there, so you can read and reply to them.">
+                  <input type="email" value={form.creatorEmail} onChange={(e) => setForm({ ...form, creatorEmail: e.target.value })} placeholder="inbox you can read" className="w-full px-3 py-2 text-sm" />
                 </Field>
               </div>
               <label className="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/25 bg-white/5 p-3 text-sm">
