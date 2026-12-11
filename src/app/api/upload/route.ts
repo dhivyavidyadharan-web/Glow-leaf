@@ -46,7 +46,7 @@ export async function POST(req: Request) {
       return json({ ok: true, runId: existing.id, duplicate: true, status: existing.status });
     }
 
-    const parsed = settings ? await parseBasicRoster(input.buffer, settings) : await parseRoster(input.buffer);
+    const parsed = settings ? await parseBasicRoster(input.buffer, settings, rawOverride) : await parseRoster(input.buffer);
     if (!parsed.ok) {
       const runId = await rejectRun(db, deps, { errors: parsed.errors, managerEmails: parsed.managerEmails, filename: settings?.name ?? "upload.xlsx", hash });
       return json({ ok: false, runId, errors: parsed.errors, emails: [] }, 422);

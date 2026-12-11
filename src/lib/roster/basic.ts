@@ -27,7 +27,7 @@ const FIELDS: Field[] = [
 
 const CREATOR_SHEETS = ["creators", "creator", "creatorlist", "roster", "influencers", "influencer", "influencerlist"];
 
-export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array, settings: CampaignSettings): Promise<ParseResult> {
+export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array, settings: CampaignSettings, creatorInbox?: string): Promise<ParseResult> {
   const errors: RosterError[] = [];
   const e = (code: RosterErrorCode, sheet: string, row: number | null, message: string) => errors.push({ code, sheet, row, message });
   const fail = (): ParseResult => ({ ok: false, errors, managerEmails: [settings.managerEmail] });
@@ -119,7 +119,7 @@ export async function parseBasicRoster(buffer: Buffer | ArrayBuffer | Uint8Array
   if (errors.length) return fail();
 
   // The manager's email is for notes about the campaign. A creator must never receive it.
-  const clash = creators.find((c) => c.email === settings.managerEmail);
+  const clash = creators.find((c) => (creatorInbox || c.email) === settings.managerEmail);
   if (clash) {
     e("MANAGER_IS_CREATOR", "Campaign", null, `Your email (${settings.managerEmail}) is also in the creators sheet (${clash.name}). Please use a different email for yourself, so a creator never receives your notes.`);
     return fail();
